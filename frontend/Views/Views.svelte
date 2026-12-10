@@ -60,6 +60,7 @@
     } from "./viewSearch";
     import type { APIError } from "../TestRun/TestRun.svelte";
     import { applicationCurrentUser } from "../argus.js";
+    import { canEditView, fetchViewForEdit, type ResolvedView } from "./viewEditing";
 
 
     interface Props {
@@ -79,7 +80,7 @@
     let userFavoriteStore = $state(loadUserPref<UserFavorites>(FAVORITES_KEY) || []);
     let currentTab = $state(loadUserPref<Tab>(CURRENT_TAB_KEY) ?? Tab.Automatic);
     let filterString = $state("");
-    let creatingView = $state(false);
+    let editorState: { mode: "create" } | { mode: "edit", view: ResolvedView } | null = $state(null);
     let shouldHighlight: string | null = $state(null);
     const SORT_OPTIONS: { key: ViewSortKey, label: string }[] = [
         { key: "name", label: "Name" },
@@ -119,10 +120,6 @@
     let userViews = $derived(viewsFor(views, (v) => !v.archived && !isAutomatic(v), filterString, sort));
     let favoriteViews = $derived(viewsFor(views, (v) => !v.archived && isFavorite(v), filterString, sort));
     let archivedViews = $derived(viewsFor(views, (v) => !!v.archived, filterString, sort));
-
-    const canArchive = function(view: View): boolean {
-        return view.user_id == currentUser.id || (currentUser.roles ?? []).includes("ROLE_ADMIN");
-    }
 
     const setArchived = async function(view: View, archived: boolean) {
         try {
@@ -216,8 +213,33 @@
         saveUserPref(CURRENT_TAB_KEY, currentTab);
     }
 
-    const onViewCreate = async function(view: { id: string }) {
-        creatingView = false;
+    const reportError = function(e: unknown, action: string, source: string) {
+        if ((e as APIError)?.status === "error") {
+            sendMessage(
+                "error",
+                `API Error when ${action}.\nMessage: ${(e as APIError).response.arguments[0]}`,
+                source
+            );
+        } else {
+            sendMessage(
+                "error",
+                `A backend error occurred when ${action}`,
+                source
+            );
+            console.log(e);
+        }
+    }
+
+    const onEdit = async function(view: View) {
+        try {
+            editorState = { mode: "edit", view: await fetchViewForEdit(view.id) };
+        } catch (e) {
+            reportError(e, "fetching the view", "Views::onEdit");
+        }
+    }
+
+    const onViewSaved = async function(view: { id: string }, created: boolean) {
+        editorState = null;
         try {
             const response = await fetch("/api/v1/views/all");
 
@@ -232,34 +254,26 @@
             setTimeout(() => {
                 shouldHighlight = null;
             }, 5 * 1000);
-            currentTab = Tab.User;
+            if (created) currentTab = Tab.User;
         } catch (e) {
-            if ((e as APIError)?.status === "error") {
-                sendMessage(
-                    "error",
-                    `API Error when fetching views.\nMessage: ${(e as APIError).response.arguments[0]}`,
-                    "Views::onViewCreate"
-                );
-            } else {
-                sendMessage(
-                    "error",
-                    "A backend error occurred during view fetch",
-                    "Views::onViewCreate"
-                );
-                console.log(e);
-            }
+            reportError(e, "fetching views", "Views::onViewSaved");
         }
     }
 
 </script>
 
-{#if creatingView}
-<ModalWindow dismissible={false} on:modalClose={() => creatingView = false}>
+{#if editorState}
+{@const editedView = editorState.mode == "edit" ? editorState.view : undefined}
+<ModalWindow dismissible={false} on:modalClose={() => editorState = null}>
     {#snippet title()}
-            <div>Creating new View</div>
-        {/snippet}
+        <div>{editedView ? `Editing ${editedView.display_name || editedView.name}` : "Creating new View"}</div>
+    {/snippet}
     {#snippet body()}
-        <ViewEditor onSaved={onViewCreate} onCancel={() => creatingView = false} />
+        <ViewEditor
+            view={editedView}
+            onSaved={(saved) => onViewSaved(saved, !editedView)}
+            onCancel={() => editorState = null}
+        />
     {/snippet}
 </ModalWindow>
 {/if}
@@ -273,7 +287,7 @@
                 <button class:active={currentTab == Tab.Favorite} class="btn btn-primary" onclick={() => onTabChange(Tab.Favorite)}>Favorite</button>
                 <button class:active={currentTab == Tab.Archived} class="btn btn-primary" onclick={() => onTabChange(Tab.Archived)}>Archived</button>
             </div>
-            <button class="ms-auto me-2 btn btn-success" onclick={() => creatingView = true}><Fa icon={faPlus}/> New View</button>
+            <button class="ms-auto me-2 btn btn-success" onclick={() => editorState = { mode: "create" }}><Fa icon={faPlus}/> New View</button>
         </div>
         <div class="p-2 rounded-bottom bg-light-one">
             <div class="p-2 rounded bg-white mb-2 d-flex flex-wrap align-items-center gap-2">
@@ -301,7 +315,7 @@
             </div>
             {#snippet viewList(list: View[], emptyText: string)}
                 {#each list as view (view.id)}
-                    <ViewRow {shouldHighlight} {view} {toggleFavorite} {isFavorite} canArchive={canArchive(view)} {setArchived}/>
+                    <ViewRow {shouldHighlight} {view} {toggleFavorite} {isFavorite} canArchive={canEditView(view, currentUser)} {setArchived} {onEdit}/>
                 {:else}
                     <div class="p-4 text-center text-muted">
                         {filtering ? "No views match the filter." : emptyText}
