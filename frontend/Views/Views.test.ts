@@ -1,8 +1,8 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
-import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/svelte";
+import { render, screen, cleanup, fireEvent, waitFor, within } from "@testing-library/svelte";
 
 vi.hoisted(() => {
-    Object.assign(globalThis, { gArgusCurrentUser: {} });
+    Object.assign(globalThis, { gArgusCurrentUser: { id: "alice", roles: ["ROLE_USER"] } });
 });
 
 vi.mock("../Stores/UserlistSubscriber", async () => {
@@ -59,6 +59,11 @@ const renderUserViews = () => {
     window.localStorage.setItem(TAB_KEY, "1");
     return render(Views, { props: { views: USER_VIEWS } });
 };
+
+const panelOf = (tab: string) => screen.getByRole("region", { name: `${tab} views` });
+
+const rowLinks = (tab: string) =>
+    within(panelOf(tab)).queryAllByRole("link", { name: "View Dashboard" }).map((link) => link.getAttribute("href"));
 
 const typeFilter = (text: string) => fireEvent.input(screen.getByRole("textbox", { name: "Filter views" }), { target: { value: text } });
 
@@ -188,6 +193,49 @@ describe("Views.svelte", () => {
         await typeFilter("gossip");
 
         expect(shownViewNames()).toEqual([]);
-        expect(screen.getAllByText("No views match the filter.")).toHaveLength(3);
+        expect(screen.getAllByText("No views match the filter.")).toHaveLength(4);
+    });
+
+    it("lists an archived view only in the Archived tab", async () => {
+        render(Views, { props: { views: [makeView({ id: "active", name: "active" }), makeView({ id: "old", name: "old", archived: true })] } });
+
+        await fireEvent.click(tabButton("Archived"));
+
+        expect(tabButton("Archived").classList.contains("active")).toBe(true);
+        expect(rowLinks("Archived")).toEqual(["/view/old"]);
+        expect(rowLinks("User-Generated")).toEqual(["/view/active"]);
+    });
+
+    it("reads a view without the flag as not archived", () => {
+        render(Views, { props: { views: [makeView({ id: "legacy", name: "legacy", archived: null })] } });
+
+        expect(rowLinks("User-Generated")).toEqual(["/view/legacy"]);
+        expect(rowLinks("Archived")).toEqual([]);
+    });
+
+    it("archives a view and moves it to the Archived tab", async () => {
+        const active = makeView({ id: "active", name: "active" });
+        const fetchSpy = vi.fn(async (url: string) => ({
+            json: async () => ({
+                status: "ok",
+                response: url === "/api/v1/views/archive" ? { ...active, archived: true } : ENTITY_NAMES,
+            }),
+        }));
+        vi.stubGlobal("fetch", fetchSpy);
+        render(Views, { props: { views: [active] } });
+
+        await fireEvent.click(within(panelOf("User-Generated")).getByRole("button", { name: "Archive" }));
+
+        const archiveCall = fetchSpy.mock.calls.find(([url]) => url === "/api/v1/views/archive") as unknown[];
+        expect(archiveCall[1]).toEqual(expect.objectContaining({ method: "POST", body: JSON.stringify({ viewId: "active" }) }));
+        await waitFor(() => expect(rowLinks("Archived")).toEqual(["/view/active"]));
+        expect(rowLinks("User-Generated")).toEqual([]);
+        expect(within(panelOf("Archived")).getByRole("button", { name: "Unarchive" })).toBeTruthy();
+    });
+
+    it("offers no archive button on another user's view", () => {
+        render(Views, { props: { views: [makeView({ id: "theirs", name: "theirs", user_id: "bob" })] } });
+
+        expect(within(panelOf("User-Generated")).queryByRole("button", { name: "Archive" })).toBeNull();
     });
 });
