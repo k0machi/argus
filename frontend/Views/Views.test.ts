@@ -47,6 +47,8 @@ const USER_VIEWS = [
     makeView({ id: "c", name: "charlie", display_name: "Charlie", user_id: "alice", created: "2026-02-01T00:00:00Z" }),
 ];
 
+const viewRow = (displayName: string) => screen.getByText(displayName).parentElement as HTMLElement;
+
 const tabButton = (name: string) => screen.getByRole("button", { name });
 
 const isListShown = (emptyText: string) => !screen.getByText(emptyText).parentElement?.classList.contains("d-none");
@@ -237,5 +239,30 @@ describe("Views.svelte", () => {
         render(Views, { props: { views: [makeView({ id: "theirs", name: "theirs", user_id: "bob" })] } });
 
         expect(within(panelOf("User-Generated")).queryByRole("button", { name: "Archive" })).toBeNull();
+    });
+
+    it("shows Edit only on the views the user owns", () => {
+        renderUserViews();
+
+        expect(within(viewRow("Alpha")).queryByRole("button", { name: "Edit view" })).not.toBeNull();
+        expect(within(viewRow("Charlie")).queryByRole("button", { name: "Edit view" })).not.toBeNull();
+        expect(within(viewRow("Bravo")).queryByRole("button", { name: "Edit view" })).toBeNull();
+    });
+
+    it("opens the editor filled with the view", async () => {
+        const alpha = USER_VIEWS.find((view) => view.id === "a")!;
+        vi.stubGlobal("fetch", vi.fn(async (url: string) => ({
+            json: async () => ({
+                status: "ok",
+                response: url === "/api/v1/views/a/resolve" ? { ...alpha, items: [] } : ENTITY_NAMES,
+            }),
+        })));
+        renderUserViews();
+
+        await fireEvent.click(within(viewRow("Alpha")).getByRole("button", { name: "Edit view" }));
+
+        const dialog = await screen.findByRole("dialog", { name: "Editing Alpha" });
+        expect(fetch).toHaveBeenCalledWith("/api/v1/views/a/resolve");
+        expect((within(dialog).getByPlaceholderText("Display name") as HTMLInputElement).value).toBe("Alpha");
     });
 });
