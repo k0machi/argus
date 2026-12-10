@@ -12,6 +12,7 @@
         created: string,
         last_updated: string,
         widget_settings: string,
+        archived?: boolean | null,
     }
 
     type UserFavorites = string[];
@@ -58,6 +59,7 @@
         type ViewSortKey,
     } from "./viewSearch";
     import type { APIError } from "../TestRun/TestRun.svelte";
+    import { applicationCurrentUser } from "../argus.js";
 
 
     interface Props {
@@ -70,6 +72,7 @@
         Automatic: 0,
         User: 1,
         Favorite: 2,
+        Archived: 3,
     } as const;
     type Tab = (typeof Tab)[keyof typeof Tab];
 
@@ -101,6 +104,8 @@
         users = value;
     });
 
+    const currentUser = applicationCurrentUser as { id?: string, roles?: string[] };
+
     const isAutomatic = (view: View) => (view.description || "").toLowerCase().includes("automatic view");
 
     const viewsFor = function(views: View[], predicate: (v: View) => boolean, query: string, sort: ViewSort) {
@@ -110,9 +115,46 @@
     }
 
     let filtering = $derived(hasSearchTerms(filterString));
-    let automaticViews = $derived(viewsFor(views, isAutomatic, filterString, sort));
-    let userViews = $derived(viewsFor(views, (v) => !isAutomatic(v), filterString, sort));
-    let favoriteViews = $derived(viewsFor(views, (v) => isFavorite(v), filterString, sort));
+    let automaticViews = $derived(viewsFor(views, (v) => !v.archived && isAutomatic(v), filterString, sort));
+    let userViews = $derived(viewsFor(views, (v) => !v.archived && !isAutomatic(v), filterString, sort));
+    let favoriteViews = $derived(viewsFor(views, (v) => !v.archived && isFavorite(v), filterString, sort));
+    let archivedViews = $derived(viewsFor(views, (v) => !!v.archived, filterString, sort));
+
+    const canArchive = function(view: View): boolean {
+        return view.user_id == currentUser.id || (currentUser.roles ?? []).includes("ROLE_ADMIN");
+    }
+
+    const setArchived = async function(view: View, archived: boolean) {
+        try {
+            const response = await fetch(`/api/v1/views/${archived ? "archive" : "unarchive"}`, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                },
+                body: JSON.stringify({ viewId: view.id }),
+            });
+            const json = await response.json();
+            if (json.status != "ok") {
+                throw json;
+            }
+            views = views.map((v) => v.id == view.id ? json.response : v);
+        } catch (e) {
+            if ((e as APIError)?.status === "error") {
+                sendMessage(
+                    "error",
+                    `API Error when archiving a view.\nMessage: ${(e as APIError).response.arguments[0]}`,
+                    "Views::setArchived"
+                );
+            } else {
+                sendMessage(
+                    "error",
+                    "A backend error occurred during view archiving",
+                    "Views::setArchived"
+                );
+                console.log(e);
+            }
+        }
+    }
 
     const toggleSortDirection = function() {
         sort.descending = !sort.descending;
@@ -229,6 +271,7 @@
                 <button class:active={currentTab == Tab.Automatic} class="btn btn-primary" onclick={() => onTabChange(Tab.Automatic)}>Automatic</button>
                 <button class:active={currentTab == Tab.User} class="btn btn-primary" onclick={() => onTabChange(Tab.User)}>User-Generated</button>
                 <button class:active={currentTab == Tab.Favorite} class="btn btn-primary" onclick={() => onTabChange(Tab.Favorite)}>Favorite</button>
+                <button class:active={currentTab == Tab.Archived} class="btn btn-primary" onclick={() => onTabChange(Tab.Archived)}>Archived</button>
             </div>
             <button class="ms-auto me-2 btn btn-success" onclick={() => creatingView = true}><Fa icon={faPlus}/> New View</button>
         </div>
@@ -258,22 +301,25 @@
             </div>
             {#snippet viewList(list: View[], emptyText: string)}
                 {#each list as view (view.id)}
-                    <ViewRow {shouldHighlight} {view} {toggleFavorite} {isFavorite}/>
+                    <ViewRow {shouldHighlight} {view} {toggleFavorite} {isFavorite} canArchive={canArchive(view)} {setArchived}/>
                 {:else}
                     <div class="p-4 text-center text-muted">
                         {filtering ? "No views match the filter." : emptyText}
                     </div>
                 {/each}
             {/snippet}
-            <div class:d-none={currentTab != Tab.Automatic}>
+            <section aria-label="Automatic views" class:d-none={currentTab != Tab.Automatic}>
                 {@render viewList(automaticViews, "No automatic views.")}
-            </div>
-            <div class:d-none={currentTab != Tab.User}>
+            </section>
+            <section aria-label="User-Generated views" class:d-none={currentTab != Tab.User}>
                 {@render viewList(userViews, "No user-generated views.")}
-            </div>
-            <div class:d-none={currentTab != Tab.Favorite}>
+            </section>
+            <section aria-label="Favorite views" class:d-none={currentTab != Tab.Favorite}>
                 {@render viewList(favoriteViews, "No favorite views.")}
-            </div>
+            </section>
+            <section aria-label="Archived views" class:d-none={currentTab != Tab.Archived}>
+                {@render viewList(archivedViews, "No archived views.")}
+            </section>
         </div>
     </div>
 </div>
