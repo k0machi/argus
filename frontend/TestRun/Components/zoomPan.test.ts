@@ -92,6 +92,7 @@ describe("zoomPan action", () => {
     const mount = (initial: View = FIT) => {
         const node = size(document.createElement("div"), { clientWidth: 1000, clientHeight: 800 });
         node.getBoundingClientRect = () => rect(node.clientWidth, node.clientHeight);
+        node.setPointerCapture = vi.fn();
         const image = size(document.createElement("img"), { offsetWidth: 1000, offsetHeight: 562.5, naturalWidth: 1920 });
         const button = document.createElement("button");
         node.append(button, image);
