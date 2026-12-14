@@ -128,10 +128,18 @@ sequenceDiagram
 ```
 
 The queue holds the runs whose final status is `failed`, `test_error`,
-`error` or `aborted`, written once, at finalize. These are the runs the
-Jenkins path of Zeus investigated: every status but `passed`. SCT sets the status and then finalizes,
-after it uploaded the cluster logs. A run finalized twice is queued twice;
-Zeus keys a run by its id and investigates it once.
+`error` or `aborted`, written at the run's first finalize, the one that
+sets its `end_time`. These are the runs the Jenkins path of Zeus
+investigated: every status but `passed`. SCT sets the status and then
+finalizes, after it uploaded the cluster logs. SCT's
+`finish-argus-test-run` for an aborted Jenkins build sets `aborted` and
+finalizes again, even after the run finished; that second finalize queues
+nothing, so a passed run is not queued as `aborted`.
+
+The queue time UUID is built from the wall clock (`uuid_from_time`), the
+clock the reads bound their rows with. `uuid1()` takes its time from
+libuuid, which in uuidd's continuous clock mode can lag the wall clock by
+hours.
 
 The Admin Panel section `/admin/autoinvestigation` lists the monitored and
 the excluded tests. They are grouped by release, then group, paginated on
@@ -344,6 +352,10 @@ class MonitoredJobsService:
 - A run is queued at finalize, when its status is final and its cluster
   logs are uploaded. Queueing on the first log upload would also queue the
   runs that pass. (review)
+- Only a run's first finalize queues it, and the queue time UUID comes
+  from the wall clock. A re-finalize after a Jenkins abort would queue a
+  passed run as `aborted`, and a libuuid time behind the wall clock would
+  hide fresh rows from every read. (review)
 - A read stops 30 seconds before now. Four workers write the queue, and
   a row can land after a row with a later time UUID, as late as a write the
   driver retries after a timeout; the delay keeps the cursor from passing
