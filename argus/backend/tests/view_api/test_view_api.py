@@ -185,6 +185,29 @@ def test_update_view_success(api_client, view_name, fake_test):
     assert str(fake_test.id) in [str(t) for t in fetched["tests"]]
 
 
+def test_update_view_refuses_the_name_of_another_view(api_client, view_name):
+    taken_name = f"{view_name}_taken"
+    taken_id = _create_view(api_client, taken_name)["response"]["id"]
+    view_id = _create_view(api_client, view_name)["response"]["id"]
+
+    res = api_client.post("/api/v1/views/update", json={
+        "viewId": view_id,
+        "updateData": {
+            "name": taken_name,
+            "description": None,
+            "display_name": "Taken",
+            "items": [],
+            "widget_settings": "[]",
+        },
+    }).json()
+
+    assert res["status"] == "error"
+    assert res["response"]["exception"] == "UserViewException"
+    assert taken_id in res["response"]["arguments"][0]
+    fetched = api_client.get(f"/api/v1/views/get?viewId={view_id}").json()["response"]
+    assert fetched["name"] == view_name
+
+
 def test_update_view_with_plan_id(api_client, view_name, fake_test):
     created = _create_view(api_client, view_name)
     view_id = created["response"]["id"]
