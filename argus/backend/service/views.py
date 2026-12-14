@@ -106,6 +106,8 @@ class UserViewService:
     async def update_view(self, view_id: UUID, update_data: ViewUpdateRequest, user: User) -> bool:
         view: ArgusUserView = await ArgusUserView.get(id=view_id)
         self._check_can_modify(view, user)
+        if update_data["name"] != view.name and (taken := await ArgusUserView.find_one(name=update_data["name"])):
+            raise UserViewException(f"View with name {taken.name} already exists: {taken.id}")
         items = update_data["items"]
         view.name = update_data["name"]
         view.description = update_data["description"]

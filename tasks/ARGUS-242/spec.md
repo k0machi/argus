@@ -8,8 +8,8 @@ edits the view it gets otherwise. The Admin Panel views manager and the Views
 page both mount it. On `/views`, each row shows an Edit button to the view's
 owner and to admins. The button fetches the view in its editable form and
 opens `ViewEditor` in a modal. Saving updates the view through the existing
-API, and the page reloads the list and highlights the row. The backend does
-not change.
+API, and the page reloads the list and highlights the row. The backend gains
+one check: an update refuses a name that another view holds, as a create does.
 
 ## Constraints
 
@@ -31,7 +31,7 @@ not change.
 | Admin Panel views manager | Lists all views and deletes them. Its Edit button loads a view into `ViewEditor`. Cancel takes the editor back to create mode |
 | Views page | Shows Edit on the rows the user may edit. Opens `ViewEditor` in a modal to create or to edit |
 | `viewEditing` module | `canEditView` and `fetchViewForEdit`, shared by both pages |
-| View API | Unchanged: `GET /views/{id}/resolve`, `POST /views/update`, `POST /views/create` |
+| View API | `GET /views/{id}/resolve` and `POST /views/create` unchanged. `POST /views/update` refuses a name another view holds |
 
 ```mermaid
 sequenceDiagram
@@ -65,6 +65,7 @@ Admin Panel shows today.
 |---|---|
 | The resolve request fails | Error alert. No modal opens |
 | The update is refused (not owner, not admin) | Error alert with the API message. The modal stays open |
+| The new display name gives a name another view holds | `UserViewException` "View with name <name> already exists: <id>". Error alert, the modal stays open |
 | The update fails for any other reason | Error alert. The modal stays open with the user's changes |
 | Reloading the list after a save fails | Error alert. The modal is already closed |
 
@@ -122,5 +123,11 @@ because the Views page no longer mounts it.
   a floating window and not a separate edit page. (spec)
 - The editor warns inline about unsupported widgets instead of opening a
   popup, so the Views page never stacks one modal on another. (spec)
-- No backend change. The owner-or-admin rule already exists. A regression
-  test pins it now that every user can reach it. (spec)
+- The owner-or-admin rule already exists. A regression test pins it now
+  that every user can reach it. (spec)
+- Editing the display name still renames the view, so old `/view/<name>`
+  links stop working. This is expected. (review)
+- An update refuses a name another view holds, the same uniqueness rule as
+  a create, because renames now reach every owner. (review)
+- A plan view stays editable, so a user can add widgets to it, even though a
+  plan refresh rebuilds its tests. (review)
