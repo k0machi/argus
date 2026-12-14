@@ -323,6 +323,25 @@ func TestRemoveOrphanDataDirs_RemovesDirOfRemovedContainer(t *testing.T) {
 	assert.Empty(t, warnings.String())
 }
 
+func TestRemoveOrphanDataDirs_RemovesTheLockOfAGoneRunUnlessHeld(t *testing.T) {
+	root := t.TempDir()
+	makeRunDir(t, root, promTestRunID, true)
+	gone := "00000000-0000-0000-0000-000000000000"
+	held := "11111111-1111-1111-1111-111111111111"
+	for _, runID := range []string{promTestRunID, gone, held} {
+		require.NoError(t, os.WriteFile(filepath.Join(root, runID+".lock"), nil, 0o644))
+	}
+	unlock, err := lockRun(context.Background(), io.Discard, root, held)
+	require.NoError(t, err)
+	defer unlock()
+
+	removeOrphanDataDirs(io.Discard, root, listed())
+
+	assert.NoFileExists(t, filepath.Join(root, promTestRunID+".lock"))
+	assert.NoFileExists(t, filepath.Join(root, gone+".lock"))
+	assert.FileExists(t, filepath.Join(root, held+".lock"))
+}
+
 func TestRemoveOrphanDataDirs_KeepsDirWithContainer(t *testing.T) {
 	root := t.TempDir()
 	dir := makeRunDir(t, root, promTestRunID, true)

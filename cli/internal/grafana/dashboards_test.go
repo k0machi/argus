@@ -189,6 +189,30 @@ func TestV2Panels_FollowsTheLayoutThroughRowsAndTabs(t *testing.T) {
 	}, d.panels())
 }
 
+func TestDashboardDatasourceUIDs_TakesThePrometheusUIDsOfBothShapes(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"classic.json": `{"templating": {"list": [
+			{"datasource": {"type": "prometheus", "uid": "P1809F7CD0C75ACF3"}},
+			{"datasource": {"type": "prometheus", "uid": "${datasource}"}},
+			{"datasource": {"type": "prometheus", "uid": "a\nb"}},
+			{"datasource": {"type": "datasource", "uid": "grafana"}}]},
+			"panels": [{"datasource": "prometheus"}]}`,
+		"v2.json": `{"spec": {"elements": {"panel-1": {"spec": {"data": {"spec": {"queries": [{"spec": {"query":
+			{"kind": "DataQuery", "group": "prometheus", "datasource": {"name": "prometheus"}}}}]}}}}}}}`,
+		"broken.json": `{`,
+		"notes.txt":   `{"datasource": {"type": "prometheus", "uid": "other"}}`,
+	}
+	for name, data := range files {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(data), 0o644))
+	}
+
+	uids, err := DashboardDatasourceUIDs(dir)
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"P1809F7CD0C75ACF3", "prometheus"}, uids)
+}
+
 func TestFindPanel_TakesTheFirstMatch(t *testing.T) {
 	panels := []Panel{
 		{ID: 2, Title: "Load", Type: "timeseries"},

@@ -22,8 +22,8 @@ import (
 )
 
 const (
-	grafanaImage          = "docker.io/grafana/grafana:latest"
-	grafanaRendererImage  = "docker.io/grafana/grafana-image-renderer:latest"
+	grafanaImage          = "docker.io/grafana/grafana:13.4.0"
+	grafanaRendererImage  = "docker.io/grafana/grafana-image-renderer:v5.12.13"
 	grafanaPrefix         = "argus-grafana-"
 	grafanaRendererPrefix = "argus-grender-"
 	grafanaReadyTimeout   = 2 * time.Minute
@@ -37,6 +37,16 @@ datasources:
     access: proxy
     url: http://prometheus:9090
     isDefault: true
+    editable: false
+`
+
+// grafanaDatasourceAlias is one more datasource on the run's Prometheus,
+// under a uid a dashboard names. It takes the uid twice: name and uid.
+const grafanaDatasourceAlias = `  - name: prometheus-%s
+    uid: %s
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
     editable: false
 `
 
@@ -398,12 +408,24 @@ func countDashboards(runID string) (int, error) {
 	return len(entries), nil
 }
 
-// writeGrafanaProvisioning writes the datasource and the dashboard provider
-// of the run's Grafana.
+// writeGrafanaProvisioning writes the datasources and the dashboard provider
+// of the run's Grafana. Besides the default datasource, every Prometheus
+// datasource uid that the run's dashboards name gets a datasource of its own
+// on the same Prometheus.
 func writeGrafanaProvisioning(runDir string) error {
+	uids, err := grafana.DashboardDatasourceUIDs(grafanaDashboardsDir(runDir))
+	if err != nil {
+		return fmt.Errorf("reading the run's dashboards: %w", err)
+	}
+	datasources := grafanaDatasource
+	for _, uid := range uids {
+		if uid != "prometheus" {
+			datasources += fmt.Sprintf(grafanaDatasourceAlias, uid, uid)
+		}
+	}
 	prov := grafanaProvisioningDir(runDir)
 	files := map[string]string{
-		filepath.Join(prov, "datasources", "prometheus.yaml"): grafanaDatasource,
+		filepath.Join(prov, "datasources", "prometheus.yaml"): datasources,
 		filepath.Join(prov, "dashboards", "argus.yaml"):       grafanaDashboardProvider,
 	}
 	for path, data := range files {
@@ -574,8 +596,8 @@ func removeRunStack(ctx context.Context, engine, short string) {
 }
 
 // removeAllGrafanaContainers removes every argus Grafana and renderer
-// container.
-func removeAllGrafanaContainers(ctx context.Context, engine string) {
+// container and returns their names.
+func removeAllGrafanaContainers(ctx context.Context, engine string) []string {
 	var names []string
 	for _, prefix := range []string{grafanaPrefix, grafanaRendererPrefix} {
 		out, err := exec.CommandContext(ctx, engine, "ps", "-a", "--filter", "name="+prefix, "--format", "{{.Names}}").Output()
@@ -586,19 +608,33 @@ func removeAllGrafanaContainers(ctx context.Context, engine string) {
 	if len(names) > 0 {
 		_ = exec.CommandContext(ctx, engine, append([]string{"rm", "-f"}, names...)...).Run()
 	}
+	return names
+}
+
+// existingContainers returns the names that name a container.
+func existingContainers(ctx context.Context, engine string, names ...string) []string {
+	var found []string
+	for _, name := range names {
+		if containerExists(ctx, engine, name) {
+			found = append(found, name)
+		}
+	}
+	return found
 }
 
 // removeAllRunStacks removes every argus Grafana and renderer container and
-// every run network, once the Prometheus containers are gone.
-func removeAllRunStacks(ctx context.Context, engine string) {
-	removeAllGrafanaContainers(ctx, engine)
+// every run network, once the Prometheus containers are gone. It returns the
+// names of the containers.
+func removeAllRunStacks(ctx context.Context, engine string) []string {
+	names := removeAllGrafanaContainers(ctx, engine)
 	out, err := exec.CommandContext(ctx, engine, "network", "ls", "--filter", "name="+runNetPrefix, "--format", "{{.Name}}").Output()
 	if err != nil {
-		return
+		return names
 	}
 	for _, network := range withPrefix(out, runNetPrefix) {
 		_ = exec.CommandContext(ctx, engine, "network", "rm", network).Run()
 	}
+	return names
 }
 
 // withPrefix returns the names in the output of a ps or network ls that start
