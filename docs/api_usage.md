@@ -809,7 +809,7 @@ GET /api/v1/jobs/queue?after=<cursor>&since=<epoch seconds>&limit=200
 
 Returns `{"items": [run, ...], "cursor": "..."}`: the runs queued for
 investigation after `after`, or since `since` when there is no cursor, or in
-the last hour when there is neither. A run is queued when it is finalized
+the last hour when there is neither. A run is queued when it is first finalized
 with the status `failed`, `test_error`, `error` or `aborted` and its test is monitored
 and enabled. Items come oldest first, and the newest 30 seconds are left
 for the next read. The queue keeps seven days, so an older `after` or
