@@ -235,6 +235,27 @@ func TestGrafanaStart_HoldsTheRunLockUntilGrafanaRuns(t *testing.T) {
 	assert.Contains(t, engineLog(t, state), "--name argus-grafana-1e72eebe")
 }
 
+func TestWriteGrafanaProvisioning_AddsTheDatasourceUIDsOfTheDashboards(t *testing.T) {
+	runDir := t.TempDir()
+	dashboards := grafanaDashboardsDir(runDir)
+	require.NoError(t, os.MkdirAll(dashboards, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dashboards, "nemesis.json"), []byte(`{"templating": {"list": [
+		{"name": "cluster", "datasource": {"type": "prometheus", "uid": "P1809F7CD0C75ACF3"}},
+		{"name": "job", "datasource": {"type": "prometheus", "uid": "${datasource}"}}]}}`), 0o644))
+
+	require.NoError(t, writeGrafanaProvisioning(runDir))
+
+	raw, err := os.ReadFile(filepath.Join(grafanaProvisioningDir(runDir), "datasources", "prometheus.yaml"))
+	require.NoError(t, err)
+	assert.Equal(t, grafanaDatasource+`  - name: prometheus-P1809F7CD0C75ACF3
+    uid: P1809F7CD0C75ACF3
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    editable: false
+`, string(raw))
+}
+
 // envValue returns the value of `-e name=value` on every engine log line
 // that runs container.
 func envValue(t *testing.T, log, container, name string) []string {
@@ -288,10 +309,13 @@ func TestPromStop_RemovesTheGrafanaSide(t *testing.T) {
 	_, _, err := runGrafanaCmd(t, ctx, grafanaStartCmd, startFlags, "--run-id", promTestRunID)
 	require.NoError(t, err)
 
-	_, err = runPromCmd(t, ctx, promStopCmd, promTestRunID)
+	out, err := runPromCmd(t, ctx, promStopCmd, promTestRunID)
 
 	require.NoError(t, err)
+	assert.Equal(t, "Stopped and removed argus-prom-1e72eebe\n"+
+		"Stopped and removed argus-grafana-1e72eebe and argus-grender-1e72eebe\n", out)
 	assert.Empty(t, engineContainers(t, state))
+	assert.NoFileExists(t, filepath.Join(promDataRoot(), promTestRunID+".lock"))
 	assert.Contains(t, engineLog(t, state), "docker rm -f argus-grafana-1e72eebe argus-grender-1e72eebe")
 	assert.Contains(t, engineLog(t, state), "docker network rm argus-mon-1e72eebe")
 }
@@ -303,9 +327,10 @@ func TestPromStopAll_SweepsGrafanaLeftovers(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(state, f), nil, 0o644))
 	}
 
-	_, _, err := runGrafanaCmd(t, ctx, promStopCmd, stopFlags, "--all")
+	out, _, err := runGrafanaCmd(t, ctx, promStopCmd, stopFlags, "--all")
 
 	require.NoError(t, err)
+	assert.Contains(t, out, "Stopped and removed argus-grafana-deadbeef, argus-grender-deadbeef\n")
 	assert.Empty(t, engineContainers(t, state))
 	assert.NoFileExists(t, filepath.Join(state, "n", "argus-mon-deadbeef"))
 	assert.FileExists(t, filepath.Join(state, "n", "my-argus-mon-x"))

@@ -12,6 +12,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -241,6 +243,68 @@ func writeDashboard(dir, base string, data []byte) error {
 			return fmt.Errorf("writing dashboard %s: %w", name, err)
 		}
 		return f.Close()
+	}
+}
+
+// datasourceUID is the shape of a datasource uid that is safe to write into
+// provisioning: Grafana's own uid alphabet, no ${variable}.
+var datasourceUID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,40}$`)
+
+// DashboardDatasourceUIDs returns, sorted, the uids of the Prometheus
+// datasources that the dashboard files in dir name: {"type": "prometheus",
+// "uid": X} in the classic shape, and {"group": "prometheus", "datasource":
+// {"name": X}} in the v2 one. Variables and uids that are not a plain uid
+// are left out.
+func DashboardDatasourceUIDs(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	found := map[string]bool{}
+	for _, e := range entries {
+		if e.IsDir() || filepath.Ext(e.Name()) != ".json" {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			return nil, err
+		}
+		var doc any
+		if json.Unmarshal(raw, &doc) != nil {
+			continue
+		}
+		collectDatasourceUIDs(doc, found)
+	}
+	uids := make([]string, 0, len(found))
+	for uid := range found {
+		uids = append(uids, uid)
+	}
+	slices.Sort(uids)
+	return uids, nil
+}
+
+func collectDatasourceUIDs(v any, found map[string]bool) {
+	switch v := v.(type) {
+	case map[string]any:
+		if v["type"] == "prometheus" {
+			if uid, ok := v["uid"].(string); ok && datasourceUID.MatchString(uid) {
+				found[uid] = true
+			}
+		}
+		if v["group"] == "prometheus" {
+			if ds, ok := v["datasource"].(map[string]any); ok {
+				if uid, ok := ds["name"].(string); ok && datasourceUID.MatchString(uid) {
+					found[uid] = true
+				}
+			}
+		}
+		for _, child := range v {
+			collectDatasourceUIDs(child, found)
+		}
+	case []any:
+		for _, child := range v {
+			collectDatasourceUIDs(child, found)
+		}
 	}
 }
 

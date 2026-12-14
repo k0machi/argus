@@ -282,6 +282,33 @@ func TestPromStart_WaitsForAnotherStartOfTheRun(t *testing.T) {
 	assert.NotContains(t, engineLog(t, state), " run -d ")
 }
 
+// A start that waited on a lock file that was then deleted locks the file
+// that the path names now, so the next start waits on it too.
+func TestLockRun_FollowsADeletedLockFile(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	unlock, err := lockRun(ctx, io.Discard, root, promTestRunID)
+	require.NoError(t, err)
+	locked := make(chan func(), 1)
+	go func() {
+		unlockB, err := lockRun(ctx, io.Discard, root, promTestRunID)
+		assert.NoError(t, err)
+		locked <- unlockB
+	}()
+	time.Sleep(200 * time.Millisecond)
+
+	require.NoError(t, os.Remove(filepath.Join(root, promTestRunID+".lock")))
+	unlock()
+	unlockB := <-locked
+	defer unlockB()
+
+	assert.FileExists(t, filepath.Join(root, promTestRunID+".lock"))
+	short, cancel := context.WithTimeout(ctx, 700*time.Millisecond)
+	defer cancel()
+	_, err = lockRun(short, io.Discard, root, promTestRunID)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
 func TestPromStop_RemovesTheRunDirAndKeepsTheArchive(t *testing.T) {
 	ctx, _, entry := promCmdEnv(t)
 	_, err := runPromCmd(t, ctx, promStartCmd, promTestRunID)

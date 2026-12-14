@@ -39,7 +39,7 @@ flowchart LR
 ```
 
 - **Prometheus** start creates the run network and runs Prometheus on it under the alias `prometheus`. A running container cannot join a network later on rootless Podman, whose default network mode is `pasta`. So the network lives with Prometheus, and `grafana stop` leaves it.
-- **Grafana** takes its datasource and dashboards from read-only provisioning mounts and keeps its own database inside the container. It grants anonymous Editor access, enough to save a graph dashboard, and publishes on loopback only.
+- **Grafana** takes its datasources and dashboards from read-only provisioning mounts and keeps its own database inside the container. It grants anonymous Editor access, enough to save a graph dashboard, and publishes on loopback only.
 - **The renderer** has no published port. Only Grafana calls it. The two share a random token (`GF_RENDERING_RENDERER_TOKEN`, `AUTH_TOKEN`), because Grafana refuses to start with the default one. The first start of the run writes it to the run directory, so a concurrent start and a replaced renderer use the same token.
 - **A start** holds a per-run `flock` on `<run-id>.lock` beside the run directory, from the Prometheus side to Grafana's health check, so concurrent starts of one run take turns and the later ones reuse what the first started. A start reuses every container that runs and replaces one that exited. The lock goes with the process, so a data directory without a container, found under the lock, is what a dead start left: the start removes it.
 - **Prometheus start** also extracts the dashboards from the monitor-set archive, which it already unpacks, into the run's data directory. They live and expire with that directory.
@@ -101,6 +101,7 @@ gives a panel without an id the one it renders it under.
 |---|---|
 | The archive has no `monitoring_data_stack_*` | Grafana starts with no dashboards; `screenshot` fails, naming the run and pointing to `graph` |
 | The stack has no dashboard under `grafana/build/ver_<ver>/` | Prometheus start warns, naming the archive and the version |
+| A dashboard names a Prometheus datasource by a uid of its own (the SCT add-ons' variables do) | A datasource with that uid, on the same Prometheus, is provisioned beside the default one |
 | A panel id is 0 or below | `Render` refuses it: Grafana answers an unknown id with a 200 "Panel not found" image |
 | Another start of the run holds the lock | Wait, saying so on stderr, then reuse what it started |
 | No dashboard or panel matches | Fail, naming the title that missed; for a panel, list the dashboard's panel titles |
@@ -171,17 +172,19 @@ type GrafanaImage struct {
 The run's files in the cache, all owned by the user:
 
 ```text
-~/.cache/argus-cli/prometheus/<run-id>.lock         # the start lock
+~/.cache/argus-cli/prometheus/<run-id>.lock         # the start lock; removed with the run directory
 ~/.cache/argus-cli/prometheus/<run-id>/
-  grafana/provisioning/datasources/prometheus.yaml   # name and uid "prometheus", isDefault, http://prometheus:9090
+  grafana/provisioning/datasources/prometheus.yaml   # name and uid "prometheus", isDefault, http://prometheus:9090;
+                                                     # plus "prometheus-<uid>" for each other uid the dashboards name
   grafana/provisioning/dashboards/argus.yaml         # file provider on /var/lib/grafana/dashboards
   grafana/dashboards/*.json
 ```
 
 Container objects: `argus-prom-<run8>` (alias `prometheus`),
 `argus-grafana-<run8>` and `argus-grender-<run8>` on the network
-`argus-mon-<run8>`. Images: `docker.io/grafana/grafana:latest` and
-`docker.io/grafana/grafana-image-renderer:latest`.
+`argus-mon-<run8>`. Images, pinned to the pair checked live:
+`docker.io/grafana/grafana:13.4.0` and
+`docker.io/grafana/grafana-image-renderer:v5.12.13`.
 
 ### Module API
 
@@ -207,6 +210,7 @@ type Extracted struct{ Versioned, Addons int }
 func IsStackArchive(name string) bool
 func StackVersion(archiveName string) (string, error)
 func ExtractDashboards(r io.Reader, version, dest string) (Extracted, error)
+func DashboardDatasourceUIDs(dir string) ([]string, error)
 func FindPanel(panels []Panel, title string) (match Panel, others []Panel, err error)
 
 type Client struct{ /* base URL, http.Client */ }
@@ -234,8 +238,7 @@ type RenderRequest struct {
 | Risk | Response |
 |---|---|
 | The renderer image is large (~1 GB), so the first pull is slow | Pulled once per host. The docs say so, and `start` shows the engine's pull progress on stderr |
-| `latest` Grafana drops support for a panel type in old dashboards | Generated dashboards use only modern panel types. Pin a tag if a live check fails |
-| Grafana changes the v2 dashboard API | The v2 shape is what scylla-monitoring ships for Grafana 13; checked live on Grafana 13.4. Pin a tag if it moves |
+| A newer Grafana drops a panel type or changes the v2 dashboard API | Both images are pinned to the pair checked live. A bump is a code change with a live check |
 | Rootless Podman or an old Docker lacks DNS on a user network | Both have it by default (netavark, Docker user networks). Checked live on Docker 29 and rootless Podman 6.2 |
 | A dashboard variable picks a value that hides the data | Grafana picks the first `cluster` itself, as the live check showed. `--var <name>=<value>` sets any variable |
 | A PromQL expression in `--query` reaches Grafana as dashboard JSON | It is a JSON string field, marshalled, never templated |
@@ -261,4 +264,7 @@ type RenderRequest struct {
 - A per-run `flock` serializes the starts of one run, instead of failing on the existing run directory, so parallel `graph` and `screenshot` calls on a cold run all succeed and a dead start's leftovers clear themselves. (review)
 - An exact dashboard title beats a substring match, so a short title such as `spresso` stays reachable when longer titles contain it. (review)
 - The default file name hashes the request, so screenshots of one panel over different ranges or variables never overwrite each other. (review)
+- Grafana and the renderer are pinned, not `latest`, because reading panels depends on the v2 dashboard API and the panel ids it gives. (review)
+- A dashboard's own Prometheus datasource uid gets an alias datasource instead of a rewrite of the dashboard, so the provisioned dashboards stay as the run shipped them. (review)
+- A start lock file is deleted only by a holder of its lock, and a start checks after locking that the path still names its file, so cleanup never lets two starts run at once. (review)
 - Grafana keeps no data on the host, so its database never outlives the container and never belongs to another user. (spec)

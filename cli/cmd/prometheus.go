@@ -358,8 +358,13 @@ var promStopCmd = &cobra.Command{
 		}
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Stopped and removed %s\n", containerName)
 
-		removeRunStack(ctx, engine, promShort(runID))
+		short := promShort(runID)
+		if grafanaSide := existingContainers(ctx, engine, grafanaPrefix+short, grafanaRendererPrefix+short); len(grafanaSide) > 0 {
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Stopped and removed %s\n", strings.Join(grafanaSide, " and "))
+		}
+		removeRunStack(ctx, engine, short)
 		removePromData(cmd.ErrOrStderr(), dir)
+		removeRunLock(promDataRoot(), runID)
 		return nil
 	},
 }
@@ -393,6 +398,7 @@ func removePromData(w io.Writer, dir string) {
 // written once the container exists, so a run_id the scan saw has its
 // container in the list.
 func removeOrphanDataDirs(w io.Writer, root string, listContainers func() ([]string, error)) {
+	defer removeOrphanLocks(root)
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
@@ -430,6 +436,21 @@ func removeOrphanDataDirs(w io.Writer, root string, listContainers func() ([]str
 	}
 }
 
+// removeOrphanLocks removes the start lock files under root whose run has
+// no data directory, unless a start holds them.
+func removeOrphanLocks(root string) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		runID, ok := strings.CutSuffix(e.Name(), ".lock")
+		if ok && !e.IsDir() && !fileExists(filepath.Join(root, runID)) {
+			removeRunLock(root, runID)
+		}
+	}
+}
+
 // lockRun takes the start lock of runID under root, waiting while another
 // start of the run holds it, and returns its release. The lock goes with the
 // process, so a start that dies never leaves it taken.
@@ -449,7 +470,15 @@ func lockRun(ctx context.Context, w io.Writer, root, runID string) (func(), erro
 	for {
 		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
-			return func() { _ = f.Close() }, nil
+			if lockFileCurrent(f, path) {
+				return func() { _ = f.Close() }, nil
+			}
+			// removeRunLock deleted the file while this start waited on it.
+			_ = f.Close()
+			if f, err = os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644); err != nil {
+				return nil, fmt.Errorf("locking the start of run %s: %w", runID, err)
+			}
+			continue
 		}
 		if !errors.Is(err, syscall.EWOULDBLOCK) {
 			_ = f.Close()
@@ -465,6 +494,35 @@ func lockRun(ctx context.Context, w io.Writer, root, runID string) (func(), erro
 			return nil, ctx.Err()
 		case <-time.After(500 * time.Millisecond):
 		}
+	}
+}
+
+// lockFileCurrent reports whether path still names the open file f.
+func lockFileCurrent(f *os.File, path string) bool {
+	held, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	current, err := os.Stat(path)
+	return err == nil && os.SameFile(held, current)
+}
+
+// removeRunLock deletes the start lock file of runID under root, unless a
+// start holds it. It deletes the file only while it holds the lock, and
+// lockRun checks the file it locked is still there, so no two starts ever
+// hold locks on different files.
+func removeRunLock(root, runID string) {
+	path, err := childPath(root, runID+".lock")
+	if err != nil {
+		return
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return
+	}
+	defer func() { _ = f.Close() }()
+	if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil && lockFileCurrent(f, path) {
+		_ = os.Remove(path)
 	}
 }
 
@@ -733,7 +791,9 @@ func stopAllContainers(ctx context.Context, cmd *cobra.Command, engine string) e
 		_, _ = fmt.Fprintln(cmd.OutOrStdout(), "All argus prometheus containers stopped and removed.")
 	}
 
-	removeAllRunStacks(ctx, engine)
+	if grafanaSide := removeAllRunStacks(ctx, engine); len(grafanaSide) > 0 {
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Stopped and removed %s\n", strings.Join(grafanaSide, ", "))
+	}
 	removePromData(cmd.ErrOrStderr(), promDataRoot())
 	return nil
 }

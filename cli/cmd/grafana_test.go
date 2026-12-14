@@ -57,6 +57,7 @@ func TestRendererRunArgs_PublishesNoPort(t *testing.T) {
 
 func TestWriteGrafanaProvisioning_WritesAReadableDefaultDatasource(t *testing.T) {
 	runDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(grafanaDashboardsDir(runDir), 0o755))
 
 	require.NoError(t, writeGrafanaProvisioning(runDir))
 
