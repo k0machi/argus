@@ -2,13 +2,14 @@ import asyncio
 import logging
 import math
 from datetime import UTC, date, datetime, timedelta
-from uuid import UUID, uuid1
+from uuid import UUID
 
 from cassandra.util import datetime_from_uuid1, min_uuid_from_time
 from coodie.exceptions import DocumentNotFound
 
 from argus.backend.error_handlers import APIException, DataValidationError
-from argus.backend.models.monitored import ArgusInvestigationQueue, ArgusMonitoredGroup, ArgusMonitoredTest
+from argus.backend.models.monitored import (ArgusInvestigationQueue, ArgusMonitoredGroup, ArgusMonitoredTest,
+                                            queue_time_uuid)
 from argus.backend.models.plan import ArgusReleasePlan
 from argus.backend.models.web import ArgusGroup, ArgusRelease, ArgusTest, ArgusUserView, User
 from argus.backend.plugins.core import PluginModelBase
@@ -201,7 +202,7 @@ class MonitoredJobsService:
                                               ArgusMonitoredGroup.find(group_id=test.group_id).first())
         if not _status(row, group_row)["monitored"]:
             return False
-        queued_at = uuid1()
+        queued_at = queue_time_uuid()
         await ArgusInvestigationQueue(
             day=_queue_day(datetime_from_uuid1(queued_at)),
             queued_at=queued_at,

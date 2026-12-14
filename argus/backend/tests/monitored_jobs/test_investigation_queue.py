@@ -1,7 +1,7 @@
 import time
 from dataclasses import asdict
 from types import SimpleNamespace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
@@ -10,7 +10,7 @@ from cassandra.cluster import NoHostAvailable
 from cassandra.util import datetime_from_uuid1, min_uuid_from_time
 
 from argus.backend.error_handlers import DataValidationError
-from argus.backend.models.monitored import ArgusInvestigationQueue
+from argus.backend.models.monitored import ArgusInvestigationQueue, queue_time_uuid
 from argus.backend.models.web import ArgusGroup, ArgusRelease, ArgusTest
 from argus.backend.service import monitored_jobs
 from argus.backend.service.client_service import ClientService
@@ -186,3 +186,22 @@ def test_zeus_reads_the_queue(api_client):
 
     assert body["status"] == "ok", body
     assert set(body["response"]) == {"items", "cursor"}
+
+
+async def test_only_the_first_finalize_queues_a_run(client_service, own_test):
+    since = time.time() - 1
+    await MonitoredJobsService().set_state(g.user, own_test.id, True)
+    failed = await finalize(client_service, own_test, "failed", build_number=1)
+    passed = await finalize(client_service, own_test, "passed", build_number=2)
+
+    for run_id in (failed, passed):
+        await client_service.update_run_status("scylla-cluster-tests", UUID(run_id), "aborted")
+        assert await client_service.finish_run("scylla-cluster-tests", UUID(run_id)) == "Finalized"
+
+    items = await queued(since, {failed, passed})
+    assert [(str(item["run_id"]), item["status"]) for item in items] == [(failed, "failed")]
+
+
+def test_a_queue_time_uuid_carries_the_wall_clock():
+    assert datetime_from_uuid1(queue_time_uuid()).timestamp() == pytest.approx(
+        datetime.now(UTC).replace(tzinfo=None).timestamp(), abs=5)

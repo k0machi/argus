@@ -150,6 +150,7 @@ class ClientService:
     async def finish_run(self, run_type: str, run_id: UUID, payload: dict | None = None) -> str:
         model = self.get_model(run_type)
         run = await model.load_test_run(run_id)
+        first_finalize = run.end_time.year <= 1970
         await run.finish_run(payload)
         await run.save()
         await mark_release_summary_stale(run.release_id)
@@ -158,10 +159,11 @@ class ClientService:
             await CostRollupService().refresh(run)
         except (DriverException, NoHostAvailable):
             LOGGER.exception("Could not recompute the cost of run %s, the run is finalized", run_id)
-        try:
-            await MonitoredJobsService().queue_run(run)
-        except (DriverException, NoHostAvailable):
-            LOGGER.exception("Could not queue run %s for Zeus, the run is finalized", run_id)
+        if first_finalize:
+            try:
+                await MonitoredJobsService().queue_run(run)
+            except (DriverException, NoHostAvailable):
+                LOGGER.exception("Could not queue run %s for Zeus, the run is finalized", run_id)
 
         return "Finalized"
 

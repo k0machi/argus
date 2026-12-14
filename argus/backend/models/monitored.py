@@ -1,7 +1,9 @@
 from datetime import UTC, datetime
+from time import time
 from typing import Annotated, Optional
-from uuid import UUID, uuid1
+from uuid import UUID
 
+from cassandra.util import uuid_from_time
 from coodie import ClusteringKey, PrimaryKey, TimeUUID
 from coodie.aio import Document
 from pydantic import Field
@@ -28,9 +30,14 @@ class ArgusMonitoredGroup(Document):
         name = "argus_monitored_group_v1"
 
 
+def queue_time_uuid() -> UUID:
+    """Return a time UUID of the current wall-clock time, with a random node and clock sequence."""
+    return uuid_from_time(time())
+
+
 class ArgusInvestigationQueue(Document):
     day: Annotated[str, PrimaryKey()]
-    queued_at: Annotated[UUID, TimeUUID(), ClusteringKey()] = Field(default_factory=uuid1)
+    queued_at: Annotated[UUID, TimeUUID(), ClusteringKey()] = Field(default_factory=queue_time_uuid)
     run_id: UUID
     run_type: str
     test_id: Optional[UUID] = None
