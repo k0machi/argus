@@ -1,0 +1,14 @@
+{% extends "base.html.j2" %}
+
+{% block title %}
+What's new
+{% endblock %}
+
+{% block javascripts %}
+{{ super() }}
+<script defer type="module" src="/s/dist/whatsNew.bundle.js"></script>
+{% endblock javascripts %}
+
+{% block body %}
+<div class="container my-3" id="whatsNew"></div>
+{% endblock %}

@@ -21,6 +21,9 @@
                         <a class="{% if request.path == url_for('admin.index')%}active{%endif%} nav-link" href="{{ url_for('admin.index')}}"><i class="fas fa-wrench" aria-hidden="true"></i> Admin Area</a>
                     {% endif %}
                 <a class="{% if request.path == url_for('main.teams.index')%}active{%endif%} nav-link" href="{{ url_for('main.teams.index')}}"><i class="fas fa-users" aria-hidden="true"></i> Teams</a>
+                <a class="{% if request.path == url_for('main.whats_new')%}active{%endif%} nav-link position-relative" href="{{ url_for('main.whats_new') }}"><span class="position-absolute" id="whatsNewDot"></span><i class="fas fa-gift" aria-hidden="true"></i> What's new</a>
+                <a class="{% if request.path == url_for('main.ai_cli')%}active{%endif%} nav-link" href="{{ url_for('main.ai_cli') }}"><i class="fas fa-robot" aria-hidden="true"></i> AI &amp; CLI</a>
+                <span class="d-flex align-items-center" data-feature-hint="ai-cli-page"></span>
                 {% if config["APP_DOC_LINK"] %}
                 <a class="nav-link" href="{{ config['APP_DOC_LINK'] }}" target="_blank"><i class="fas fa-book" aria-hidden="true"></i> Docs</a>
                 {% endif %}

@@ -12,6 +12,7 @@ from argus.backend.controller import (
     chat_api,
     client_api,
     cost_api,
+    feature_api,
     health_api,
     jobs_api,
     notification_api,
@@ -22,7 +23,7 @@ from argus.backend.controller import (
     testrun_api,
     view_api,
 )
-from argus.backend.error_handlers import APIException
+from argus.backend.error_handlers import APIException, DataValidationError
 from argus.backend.models.web import ArgusGroup, ArgusRelease, ArgusTest, User
 from argus.backend.rendering import url_for
 from argus.backend.service.argus_service import ArgusService, ScheduleUpdateRequest
@@ -31,7 +32,12 @@ from argus.backend.service.release_summary import ReleaseSummaryService
 from argus.backend.service.stats import ReleaseStatsCollector, summarize_release_stats
 from argus.backend.service.test_move import TestMoveService
 from argus.backend.service.testrun import TestRunService
-from argus.backend.service.user import DEFAULT_API_TOKEN_DURATION, UserService, api_current_user
+from argus.backend.service.user import (
+    DEFAULT_API_TOKEN_DURATION,
+    UserService,
+    UserServiceException,
+    api_current_user,
+)
 from argus.backend.util.common import NoneIfEmpty
 from argus.backend.util.encoders import APIResponse
 
@@ -42,6 +48,7 @@ router.include_router(chat_api.identity_router)
 router.include_router(chat_api.router)
 router.include_router(client_api.router)
 router.include_router(cost_api.router)
+router.include_router(feature_api.router)
 router.include_router(health_api.router)
 router.include_router(jobs_api.router)
 router.include_router(notification_api.router)
@@ -593,6 +600,24 @@ async def user_preferences(user: User = Depends(api_current_user)):
     return APIResponse({
         "status": "ok",
         "response": await UserService().get_preferences(user),
+    })
+
+
+class SetPreferenceRequest(BaseModel):
+    key: str
+    value: bool
+
+
+@router.post("/user/preferences", name="api.set_user_preference")
+async def set_user_preference(payload: SetPreferenceRequest, user: User = Depends(api_current_user)):
+    service = UserService()
+    try:
+        await service.set_preference(user, payload.key, payload.value)
+    except UserServiceException as exc:
+        raise DataValidationError(str(exc)) from exc
+    return APIResponse({
+        "status": "ok",
+        "response": await service.get_preferences(user),
     })
 
 

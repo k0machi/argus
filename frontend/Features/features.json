@@ -1,0 +1,24 @@
+{
+    "features": [
+        {
+            "id": "ai-cli-page",
+            "title": "Use Argus from your AI agent",
+            "released": "2026-12-22",
+            "summary": "Claude Code and other AI agents can now read and change Argus through the `argus` CLI. The new **AI & CLI** page shows how to set it up and gives your agent the Skill it needs.",
+            "steps": [
+                {
+                    "title": "Install the CLI",
+                    "text": "Download the `argus` binary from the [releases page](https://github.com/scylladb/argus/releases) and sign in once with `argus auth`."
+                },
+                {
+                    "title": "Give your agent the Skill",
+                    "text": "Run `argus skill install` for Claude Code, or `argus skill print` for a harness that reads an `AGENTS.md` file. The **AI & CLI** page also offers the Skill as a zip."
+                },
+                {
+                    "title": "Ask in plain words",
+                    "text": "Paste a run link and ask why it failed, which nemesis ran when the first error fired, or which runs still wait for you. The agent asks before it comments, links an issue or triggers a build."
+                }
+            ]
+        }
+    ]
+}

@@ -24,6 +24,7 @@ import time
 import uuid
 from types import SimpleNamespace
 from unittest.mock import patch, MagicMock
+from werkzeug.security import generate_password_hash
 
 from cassandra.auth import PlainTextAuthProvider
 from docker import DockerClient
@@ -364,6 +365,23 @@ def make_session_cookie(session_signer):
         data = b64encode(json.dumps(values).encode("utf-8"))
         return session_signer.sign(data).decode("utf-8")
     return make
+
+
+@fixture
+async def db_user(argus_db) -> User:
+    user = User(id=uuid.uuid4(), username=f"profile-user-{uuid.uuid4().hex[:8]}",
+                full_name="Profile User", email="profile-user@scylladb.com",
+                password=generate_password_hash("old_password"),
+                roles=[UserRoles.User.value, UserRoles.Admin.value], registration_date=datetime.now(UTC))
+    await user.save()
+    return user
+
+
+@fixture
+def profile_client(anon_client, db_user, make_session_cookie):
+    """Anonymous client carrying a real session cookie for a persisted user."""
+    anon_client.cookies.set("session", make_session_cookie(user_id=str(db_user.id)))
+    return anon_client
 
 
 @fixture

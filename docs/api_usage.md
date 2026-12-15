@@ -978,6 +978,23 @@ default), `GET /skills`, `POST /skill {name, description, content, mode}`, and
 `DELETE /skill/{name}`. No route returns a token or a header value. `GET /api/v1/chat/identity/{connection}/picture` serves an
 identity's picture to any logged-in user.
 
+## Feature awareness API
+
+[`feature_announcements.md`](feature_announcements.md) describes the
+announcements. Both routes act for the logged-in user.
+
+| Method and path | Does |
+|---|---|
+| `GET /api/v1/user/features` | `{show_tutorials, learned: [{feature_id, learned_at}]}` |
+| `POST /api/v1/user/features/learned {feature_ids}` | Records 1 to 100 features as learned; returns `{learned}`, the ids without duplicates. Each id matches `^[a-z0-9][a-z0-9-]{0,63}$` |
+
+`GET /api/v1/user/preferences` returns every preference with its value:
+`event_summaries` and `show_tutorials`, both `true` by default.
+`POST /api/v1/user/preferences {key, value}` sets one boolean preference and
+returns them all. An unknown key is a `DataValidationError`.
+
+`GET /ai/skill.zip` downloads the `using-argus-cli` agent Skill.
+
 ## Release cleanup API
 
 An admin marks a release as user editable from the admin panel. The switch

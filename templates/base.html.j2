@@ -55,6 +55,9 @@
     <script type="module" src="/s/dist/globalAlert.bundle.js"></script>
     <script type="module" defer src="/s/dist/notificationCounter.bundle.js"></script>
     <script type="module" defer src="/s/dist/healthIndicator.bundle.js"></script>
+    {% if g.user %}
+    <script type="module" defer src="/s/dist/featureHints.bundle.js"></script>
+    {% endif %}
     {% endblock javascripts %}
 </head>
 <body class="bg-lighter">

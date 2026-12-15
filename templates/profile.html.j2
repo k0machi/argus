@@ -101,6 +101,10 @@ Profile
                     <input class="form-check-input" id="formEventSummaries" name="event_summaries" type="checkbox" role="switch" {% if preferences.event_summaries %}checked{% endif %}>
                     <label class="form-check-label" for="formEventSummaries">Show AI summaries of SCT events in place of the full event text</label>
                 </div>
+                <div class="form-check form-switch mb-2">
+                    <input class="form-check-input" id="formShowTutorials" name="show_tutorials" type="checkbox" role="switch" {% if preferences.show_tutorials %}checked{% endif %}>
+                    <label class="form-check-label" for="formShowTutorials">Mark new features and offer their tutorials</label>
+                </div>
                 <button type="submit" class="btn btn-primary">Save</button>
             </form>
             <h4>API Tokens</h4>
