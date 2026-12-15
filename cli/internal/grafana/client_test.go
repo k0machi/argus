@@ -98,6 +98,32 @@ func TestFindDashboard_NamesTheTitleOnAMiss(t *testing.T) {
 	assert.Contains(t, err.Error(), `"Detailed"`)
 }
 
+func TestDashboards_ReadsEveryDashboardButTheGraphs(t *testing.T) {
+	var read []string
+	c := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/search":
+			assert.Empty(t, r.URL.Query().Get("query"))
+			_, _ = io.WriteString(w, `[{"uid": "o", "title": "Overview", "url": "/d/o/overview"},
+				{"uid": "`+AdhocUIDPrefix+`abc", "title": "argus adhoc"},
+				{"uid": "d", "title": "Detailed", "url": "/d/d/detailed"}]`)
+		case strings.HasPrefix(r.URL.Path, v2Path):
+			uid := strings.TrimPrefix(r.URL.Path, v2Path)
+			read = append(read, uid)
+			_, _ = io.WriteString(w, `{"spec": {"title": "`+uid+`"}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+
+	dashes, err := c.Dashboards(context.Background())
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"o", "d"}, read)
+	require.Len(t, dashes, 2)
+	assert.Equal(t, "detailed", dashes[1].Slug)
+}
+
 func TestDeleteDashboard_DeletesByUID(t *testing.T) {
 	var got string
 	c := serve(t, func(w http.ResponseWriter, r *http.Request) {

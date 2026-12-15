@@ -125,8 +125,8 @@ var grafanaScreenshotCmd = &cobra.Command{
 	Short: "Render one dashboard panel of a test run as a PNG",
 	Long: `Render one panel of the run's dashboards as a PNG. The dashboard is the one
 titled --dashboard, or else the first whose title contains it, in any case.
-The panel is the first in the dashboard's layout whose title contains
---panel, in any case. Panels inside collapsed rows and tabs count. The other
+The panel is the one titled --panel, or else the first in the dashboard's
+layout whose title contains it, in any case. Panels inside collapsed rows and tabs count. The other
 dashboards and panels that match are listed on stderr. The time range is
 the run's, unless --from or --to is given.`,
 	RunE: func(cmd *cobra.Command, _ []string) error {
@@ -144,10 +144,8 @@ the run's, unless --from or --to is given.`,
 		if err != nil {
 			return err
 		}
-		if n, err := countDashboards(runID); err != nil {
+		if err := requireDashboards(runID); err != nil {
 			return err
-		} else if n == 0 {
-			return fmt.Errorf("the monitor-set of run %s holds no Grafana dashboards; argus grafana graph renders a PromQL expression", runID)
 		}
 
 		dashTitle, _ := cmd.Flags().GetString("dashboard")
@@ -168,6 +166,64 @@ the run's, unless --from or --to is given.`,
 			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "also matches: %d %s\n", p.ID, p.Title)
 		}
 		return renderGrafanaPanel(cmd, client, runID, dash, panel, vars, dash.UID)
+	},
+}
+
+var grafanaPanelsCmd = &cobra.Command{
+	Use:   "panels",
+	Short: "List the dashboard panels of a test run",
+	Long: `List the panels that argus grafana screenshot can render, in layout order:
+the dashboard, the panel title, id and type, the unit of its values and the
+expressions of its queries. The text table leaves out the queries. With
+--dashboard, only the panels of the dashboard that screenshot picks for it
+are listed. Untitled panels are left out.`,
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		cmd.SilenceUsage = true
+		ctx := cmd.Context()
+		runID, err := resolveRunRef(cmd)
+		if err != nil {
+			return err
+		}
+		port, err := startGrafana(cmd, runID)
+		if err != nil {
+			return err
+		}
+		if err := requireDashboards(runID); err != nil {
+			return err
+		}
+
+		client := grafana.NewClient("http://localhost:" + port)
+		var dashes []grafana.Dashboard
+		if title, _ := cmd.Flags().GetString("dashboard"); title != "" {
+			dash, others, err := client.FindDashboard(ctx, title)
+			if err != nil {
+				return err
+			}
+			for _, other := range others {
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "also matches dashboard: %s\n", other)
+			}
+			dashes = []grafana.Dashboard{dash}
+		} else if dashes, err = client.Dashboards(ctx); err != nil {
+			return err
+		}
+
+		var rows []models.GrafanaPanel
+		for _, d := range dashes {
+			for _, p := range d.Panels {
+				if p.Title == "" {
+					continue
+				}
+				queries := p.Queries
+				if queries == nil {
+					queries = []string{}
+				}
+				rows = append(rows, models.GrafanaPanel{
+					Dashboard: d.Title, Panel: p.Title, PanelID: p.ID,
+					Type: p.Type, Unit: p.Unit, Queries: queries,
+				})
+			}
+		}
+		return OutputterFrom(ctx).Write(models.NewTabularSlice(rows))
 	},
 }
 
@@ -395,17 +451,20 @@ func extractRunDashboards(w io.Writer, extracted, dest string) {
 	}
 }
 
-// countDashboards returns how many dashboards the run's data directory holds.
-func countDashboards(runID string) (int, error) {
+// requireDashboards fails unless the run's data directory holds a dashboard.
+func requireDashboards(runID string) error {
 	runDir, err := promRunDir(promDataRoot(), runID)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	entries, err := os.ReadDir(grafanaDashboardsDir(runDir))
 	if err != nil {
-		return 0, fmt.Errorf("reading the run's dashboards: %w", err)
+		return fmt.Errorf("reading the run's dashboards: %w", err)
 	}
-	return len(entries), nil
+	if len(entries) == 0 {
+		return fmt.Errorf("the monitor-set of run %s holds no Grafana dashboards; argus grafana graph renders a PromQL expression", runID)
+	}
+	return nil
 }
 
 // writeGrafanaProvisioning writes the datasources and the dashboard provider
@@ -667,6 +726,11 @@ func addGrafanaScreenshotFlags(c *cobra.Command) {
 	_ = c.MarkFlagRequired("panel")
 }
 
+func addGrafanaPanelsFlags(c *cobra.Command) {
+	addRunRefFlags(c, true)
+	c.Flags().String("dashboard", "", "Text in the dashboard title, any case (default: every dashboard)")
+}
+
 func addGrafanaGraphFlags(c *cobra.Command) {
 	addGrafanaImageFlags(c)
 	c.Flags().String("query", "", "PromQL expression (required)")
@@ -682,9 +746,10 @@ func init() {
 	addRunRefFlags(grafanaStopCmd, false)
 	grafanaStopCmd.Flags().Bool("all", false, "Stop all argus grafana containers")
 
+	addGrafanaPanelsFlags(grafanaPanelsCmd)
 	addGrafanaScreenshotFlags(grafanaScreenshotCmd)
 	addGrafanaGraphFlags(grafanaGraphCmd)
 
-	grafanaCmd.AddCommand(grafanaStartCmd, grafanaStopCmd, grafanaScreenshotCmd, grafanaGraphCmd)
+	grafanaCmd.AddCommand(grafanaStartCmd, grafanaStopCmd, grafanaPanelsCmd, grafanaScreenshotCmd, grafanaGraphCmd)
 	rootCmd.AddCommand(grafanaCmd)
 }

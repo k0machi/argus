@@ -189,6 +189,25 @@ func TestV2Panels_FollowsTheLayoutThroughRowsAndTabs(t *testing.T) {
 	}, d.panels())
 }
 
+func TestV2Panels_CarryTheUnitAndTheShownQueries(t *testing.T) {
+	var d v2Dashboard
+	require.NoError(t, json.Unmarshal([]byte(`{"spec": {"title": "Overview",
+		"elements": {"panel-1": {"kind": "Panel", "spec": {"id": 1, "title": "Write Latencies",
+			"data": {"kind": "QueryGroup", "spec": {"queries": [
+				{"kind": "PanelQuery", "spec": {"refId": "A", "query": {"kind": "DataQuery", "group": "prometheus",
+					"spec": {"expr": "wlatencyp99{by=\"$by\"}", "legendFormat": "p99"}}}},
+				{"kind": "PanelQuery", "spec": {"refId": "B", "hidden": true, "query": {"spec": {"expr": "wlatencyp95"}}}},
+				{"kind": "PanelQuery", "spec": {"refId": "C", "query": {"kind": "DataQuery", "group": "datasource", "spec": {}}}}]}},
+			"vizConfig": {"group": "timeseries", "spec": {"fieldConfig": {"defaults": {"unit": "µs"}}}}}}},
+		"layout": {"kind": "GridLayout", "spec": {"items": [
+			{"kind": "GridLayoutItem", "spec": {"element": {"name": "panel-1"}}}]}}}}`), &d))
+
+	assert.Equal(t, []Panel{{
+		ID: 1, Title: "Write Latencies", Type: "timeseries", Unit: "µs",
+		Queries: []string{`wlatencyp99{by="$by"}`},
+	}}, d.panels())
+}
+
 func TestDashboardDatasourceUIDs_TakesThePrometheusUIDsOfBothShapes(t *testing.T) {
 	dir := t.TempDir()
 	files := map[string]string{
@@ -227,6 +246,25 @@ func TestFindPanel_TakesTheFirstMatch(t *testing.T) {
 	require.Len(t, others, 2)
 	assert.Equal(t, 4, others[0].ID)
 	assert.Equal(t, 5, others[1].ID)
+}
+
+func TestFindPanel_PrefersTheExactTitle(t *testing.T) {
+	panels := []Panel{
+		{ID: 13, Title: "Average Write Latencies"},
+		{ID: 14, Title: "Write Latencies"},
+		{ID: 15, Title: "Write Latencies"},
+		{ID: 16, Title: "Write latencies per shard"},
+	}
+
+	match, others, err := FindPanel(panels, "write LATENCIES")
+
+	require.NoError(t, err)
+	assert.Equal(t, 14, match.ID)
+	var ids []int
+	for _, p := range others {
+		ids = append(ids, p.ID)
+	}
+	assert.Equal(t, []int{13, 15, 16}, ids)
 }
 
 func TestFindPanel_ListsTheTitlesOnAMiss(t *testing.T) {

@@ -395,6 +395,7 @@ monitor-set holds the monitoring stack.
 ```bash
 argus prometheus start --run-id <uuid>          # prints the Prometheus URL
 argus grafana start --run-id <uuid>             # prints the Grafana URL to open in a browser
+argus grafana panels --run-id <uuid> --dashboard overview
 argus grafana screenshot --run-id <uuid> --dashboard detailed --panel "disk usage"
 argus grafana screenshot --run-id <uuid> --dashboard overview --panel load \
     --var cluster=my-cluster --from 2026-12-01T10:00:00Z --to 2026-12-01T12:00:00Z -o load.png
@@ -407,12 +408,15 @@ Every command takes `--build-id <job path> --build-number <n>` in place of
 `--run-id`. A build with several runs, from parallel stages, is an error that
 lists them.
 
-`screenshot` and `graph` start whatever is not running yet. Two commands on
-the same run take turns while they start it. `screenshot` picks the dashboard
-titled `--dashboard`, or else the first whose title contains it, then the
-first panel in the dashboard's layout whose title contains `--panel`, both in
-any case and panels inside collapsed rows and tabs included. It lists the
-other matching dashboards and panels on stderr. The time range is the run's,
+`panels`, `screenshot` and `graph` start whatever is not running yet. Two
+commands on the same run take turns while they start it. `panels` lists the
+panels of every dashboard, or of the one `--dashboard` picks, with the panel
+id, type and unit, and in JSON the expressions of the panel's queries.
+`screenshot` picks the dashboard titled `--dashboard`, or else the first whose
+title contains it, then the panel titled `--panel`, or else the first in the
+dashboard's layout whose title contains it, all in any case and panels inside
+collapsed rows and tabs included. It lists the other matching dashboards and
+panels on stderr. The time range is the run's,
 from its start to its end, unless `--from` or `--to` is given. `--var` sets a
 dashboard variable. `graph` draws a PromQL expression as a time series. The
 PNG goes to `-o`, or to a file in the current directory named after the run,
