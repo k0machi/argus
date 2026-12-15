@@ -222,3 +222,6 @@ argus skill print
   entries. (build)
 - The first New button sits next to the AI & CLI navbar link, in Jinja
   markup, so the release exercises the placeholder path. (build)
+- From 1500px the navbar keeps each label on one line and wraps the row
+  instead of overflowing; the two new links had made every label wrap
+  under its icon. Narrower screens keep the stacked labels. (build)
