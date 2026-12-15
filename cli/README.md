@@ -367,6 +367,23 @@ argus results query scylla-master --table throughput --column ops --run-limit 20
 
 The release is a name or a UUID. `--table` matches a substring of the table name, in any case. The output groups the results by table, then by test with its `build_id`, then by run, newest run first. `--since` and `--until` filter on the start time of the run, and `--since` defaults to 30 days before `--until`, or before now. Runs marked as ignored are left out. Each test returns its 100 newest runs, and `runs_truncated` is true when it has more. `--run-limit` changes that number, up to 1000. A `--table` filter that matches more than 500 tables across the tests is an error, and `--table-limit` changes that number, up to 2000. `--column` keeps only the cells of the named columns. Columns marked as hidden are left out unless you pass `--show-hidden`. `--sut-since` and `--sut-until` filter on `sut_timestamp`, the date of the SUT build.
 
+## Use Argus from an AI agent
+
+The CLI carries the `using-argus-cli` Skill, which tells an AI agent how to read and change Argus through these commands. Install it into Claude Code's personal skills directory, or into another skills directory with `--dir`:
+
+```bash
+argus skill install
+argus skill install --dir ./.claude/skills --force
+```
+
+`install` refuses to overwrite an installed copy unless you pass `--force`. For a harness that reads its instructions from an `AGENTS.md` file or a system prompt, print the Skill instead:
+
+```bash
+argus skill print >> AGENTS.md
+```
+
+The Skill ships inside the binary, so it matches the commands of this version. The "AI & CLI" page of Argus offers the same Skill as a zip.
+
 ---
 
 ## Storage locations
