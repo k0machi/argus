@@ -92,9 +92,20 @@ div#argusErrors {
     align-items: center;
     justify-content: space-between;
     width: 100%;
-    max-width: 1400px;
+    max-width: 1600px;
     margin-inline: auto;
     padding-inline: 0.5rem;
+}
+
+@media (min-width: 1500px) {
+    #argus-header .navbar-nav {
+        flex-wrap: wrap;
+        justify-content: flex-end;
+    }
+    #argus-header .navbar-nav .nav-link {
+        white-space: nowrap;
+        padding-inline: 0.3rem;
+    }
 }
 
 div#notificationCounter {
