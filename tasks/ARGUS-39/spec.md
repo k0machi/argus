@@ -24,7 +24,7 @@ flowchart LR
     U[User] -->|archive / unarchive| API[Views API]
     API -->|owner or admin| S[UserViewService]
     S -->|set archived| T[(argus_user_view)]
-    T -->|views with archived| P[/views page]
+    T -->|views with archived| P["/views page"]
     T --> PC[Release plan picker]
     T --> AM[Admin Panel views manager]
     T --> D[View dashboard]
