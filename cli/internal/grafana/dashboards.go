@@ -26,11 +26,14 @@ const (
 // dashboards stay under a few MB.
 var maxDashboardSize int64 = 64 << 20
 
-// Panel is a panel of a dashboard.
+// Panel is a panel of a dashboard. Queries holds the expressions of the
+// queries it draws.
 type Panel struct {
-	ID    int
-	Title string
-	Type  string
+	ID      int
+	Title   string
+	Type    string
+	Unit    string
+	Queries []string
 }
 
 // Dashboard is a dashboard that a local Grafana serves, with its panels in
@@ -55,12 +58,54 @@ type v2Dashboard struct {
 type v2Element struct {
 	Kind string `json:"kind"`
 	Spec struct {
-		ID        int    `json:"id"`
-		Title     string `json:"title"`
+		ID    int    `json:"id"`
+		Title string `json:"title"`
+		Data  struct {
+			Spec struct {
+				Queries []struct {
+					Spec struct {
+						Hidden bool `json:"hidden"`
+						Query  struct {
+							Spec struct {
+								Expr string `json:"expr"`
+							} `json:"spec"`
+						} `json:"query"`
+					} `json:"spec"`
+				} `json:"queries"`
+			} `json:"spec"`
+		} `json:"data"`
 		VizConfig struct {
 			Group string `json:"group"`
+			Spec  struct {
+				FieldConfig struct {
+					Defaults struct {
+						Unit string `json:"unit"`
+					} `json:"defaults"`
+				} `json:"fieldConfig"`
+			} `json:"spec"`
 		} `json:"vizConfig"`
 	} `json:"spec"`
+}
+
+// panel returns the element as a panel.
+func (e v2Element) panel() Panel {
+	typ := e.Spec.VizConfig.Group
+	if typ == "" {
+		typ = e.Kind
+	}
+	var queries []string
+	for _, q := range e.Spec.Data.Spec.Queries {
+		if expr := q.Spec.Query.Spec.Expr; expr != "" && !q.Spec.Hidden {
+			queries = append(queries, expr)
+		}
+	}
+	return Panel{
+		ID:      e.Spec.ID,
+		Title:   e.Spec.Title,
+		Type:    typ,
+		Unit:    e.Spec.VizConfig.Spec.FieldConfig.Defaults.Unit,
+		Queries: queries,
+	}
 }
 
 // v2Node is a layout, a row, a tab or a layout item.
@@ -86,11 +131,7 @@ func (d v2Dashboard) panels() []Panel {
 		if ref := n.Spec.Element; ref != nil && !seen[ref.Name] {
 			seen[ref.Name] = true
 			if e, ok := d.Spec.Elements[ref.Name]; ok {
-				typ := e.Spec.VizConfig.Group
-				if typ == "" {
-					typ = e.Kind
-				}
-				panels = append(panels, Panel{ID: e.Spec.ID, Title: e.Spec.Title, Type: typ})
+				panels = append(panels, e.panel())
 			}
 		}
 		if n.Spec.Layout != nil {
@@ -308,24 +349,29 @@ func collectDatasourceUIDs(v any, found map[string]bool) {
 	}
 }
 
-// FindPanel returns the first panel whose title holds title in any case, and
-// every other panel that matches.
+// FindPanel returns the first panel whose title is title in any case, or else
+// the first whose title holds it, and every other panel that matches.
 func FindPanel(panels []Panel, title string) (Panel, []Panel, error) {
 	want := strings.ToLower(title)
 	var matches []Panel
 	var titles []string
+	pick := -1
 	for _, p := range panels {
 		if p.Title == "" {
 			continue
 		}
 		titles = append(titles, p.Title)
-		if strings.Contains(strings.ToLower(p.Title), want) {
-			matches = append(matches, p)
+		if !strings.Contains(strings.ToLower(p.Title), want) {
+			continue
 		}
+		if pick < 0 || (strings.EqualFold(p.Title, title) && !strings.EqualFold(matches[pick].Title, title)) {
+			pick = len(matches)
+		}
+		matches = append(matches, p)
 	}
-	if len(matches) == 0 {
+	if pick < 0 {
 		return Panel{}, nil, fmt.Errorf("no panel title contains %q; the panels are:\n  %s",
 			title, strings.Join(titles, "\n  "))
 	}
-	return matches[0], matches[1:], nil
+	return matches[pick], slices.Delete(slices.Clone(matches), pick, pick+1), nil
 }

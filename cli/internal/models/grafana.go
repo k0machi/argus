@@ -17,6 +17,17 @@ type GrafanaImage struct {
 	To        string `json:"to"`
 }
 
+// GrafanaPanel describes a dashboard panel that argus grafana screenshot can
+// render. Queries holds the expressions of its queries.
+type GrafanaPanel struct {
+	Dashboard string   `json:"dashboard"`
+	Panel     string   `json:"panel"`
+	PanelID   int      `json:"panel_id"`
+	Type      string   `json:"type"`
+	Unit      string   `json:"unit"`
+	Queries   []string `json:"queries"`
+}
+
 // Window returns the time range of the run. A run that has not ended, whose
 // end time is empty or the Unix epoch, ends at now. A time without a zone is
 // UTC.

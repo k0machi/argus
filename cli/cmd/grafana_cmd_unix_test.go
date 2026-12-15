@@ -72,11 +72,20 @@ func newFakeGrafana(t *testing.T) *fakeGrafana {
 		case r.URL.Path == "/apis/dashboard.grafana.app/v2/namespaces/default/dashboards/detailed-2026-1":
 			_, _ = io.WriteString(w, `{"spec": {"title": "Detailed",
 				"elements": {
-					"panel-1": {"kind": "Panel", "spec": {"id": 1, "title": "Load"}},
-					"panel-2": {"kind": "Panel", "spec": {"id": 2, "title": "Load per shard"}}},
+					"panel-1": {"kind": "Panel", "spec": {"id": 1, "title": "Load",
+						"data": {"spec": {"queries": [{"spec": {"query": {"spec": {"expr": "scylla_reactor_utilization"}}}}]}},
+						"vizConfig": {"group": "timeseries", "spec": {"fieldConfig": {"defaults": {"unit": "percent"}}}}}},
+					"panel-2": {"kind": "Panel", "spec": {"id": 2, "title": "Load per shard"}},
+					"panel-3": {"kind": "Panel", "spec": {"id": 3, "title": ""}}},
 				"layout": {"kind": "GridLayout", "spec": {"items": [
 					{"kind": "GridLayoutItem", "spec": {"element": {"name": "panel-1"}}},
+					{"kind": "GridLayoutItem", "spec": {"element": {"name": "panel-3"}}},
 					{"kind": "GridLayoutItem", "spec": {"element": {"name": "panel-2"}}}]}}}}`)
+		case r.URL.Path == "/apis/dashboard.grafana.app/v2/namespaces/default/dashboards/detailed-io":
+			_, _ = io.WriteString(w, `{"spec": {"title": "Detailed IO",
+				"elements": {"panel-4": {"kind": "Panel", "spec": {"id": 4, "title": "Disk writes"}}},
+				"layout": {"kind": "GridLayout", "spec": {"items": [
+					{"kind": "GridLayoutItem", "spec": {"element": {"name": "panel-4"}}}]}}}}`)
 		case r.Method == http.MethodDelete:
 			g.deletes = append(g.deletes, strings.TrimPrefix(r.URL.Path, "/api/dashboards/uid/"))
 			_, _ = io.WriteString(w, `{}`)
@@ -374,6 +383,40 @@ func TestGrafanaScreenshot_WritesThePanelOverTheRun(t *testing.T) {
 	assert.Equal(t, "2026-05-28T13:00:00Z", img.From)
 }
 
+func TestGrafanaPanels_ListsThePanelsOfEveryDashboard(t *testing.T) {
+	ctx, _, _ := promCmdEnvWith(t, map[string]string{grafanaTestStack: grafanaStack(t)})
+	newFakeGrafana(t)
+
+	out, _, err := runGrafanaCmd(t, ctx, grafanaPanelsCmd, addGrafanaPanelsFlags, "--run-id", promTestRunID)
+
+	require.NoError(t, err)
+	assert.JSONEq(t, `[
+		{"dashboard": "Detailed", "panel": "Load", "panel_id": 1, "type": "timeseries", "unit": "percent",
+			"queries": ["scylla_reactor_utilization"]},
+		{"dashboard": "Detailed", "panel": "Load per shard", "panel_id": 2, "type": "Panel", "unit": "", "queries": []},
+		{"dashboard": "Detailed IO", "panel": "Disk writes", "panel_id": 4, "type": "Panel", "unit": "", "queries": []}
+	]`, out)
+}
+
+func TestGrafanaPanels_ListsThePanelsOfTheDashboardScreenshotPicks(t *testing.T) {
+	ctx, _, _ := promCmdEnvWith(t, map[string]string{grafanaTestStack: grafanaStack(t)})
+	newFakeGrafana(t)
+
+	out, stderr, err := runGrafanaCmd(t, ctx, grafanaPanelsCmd, addGrafanaPanelsFlags,
+		"--run-id", promTestRunID, "--dashboard", "DETAILED")
+
+	require.NoError(t, err)
+	var panels []struct {
+		Dashboard string `json:"dashboard"`
+		PanelID   int    `json:"panel_id"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &panels))
+	require.Len(t, panels, 2)
+	assert.Equal(t, "Detailed", panels[0].Dashboard)
+	assert.Equal(t, 2, panels[1].PanelID)
+	assert.Contains(t, stderr, "also matches dashboard: Detailed IO")
+}
+
 func TestGrafanaScreenshot_NamesTheFileAfterTheRequest(t *testing.T) {
 	ctx, _, _ := promCmdEnvWith(t, map[string]string{grafanaTestStack: grafanaStack(t)})
 	ctx = contextWithAPIClient(ctx, grafanaRunAPI(t))
@@ -417,6 +460,15 @@ func TestGrafanaScreenshot_RefusesARunWithoutDashboards(t *testing.T) {
 
 	_, _, err := runGrafanaCmd(t, ctx, grafanaScreenshotCmd, addGrafanaScreenshotFlags,
 		"--run-id", promTestRunID, "--dashboard", "detailed", "--panel", "load")
+
+	require.ErrorContains(t, err, "holds no Grafana dashboards")
+}
+
+func TestGrafanaPanels_RefusesARunWithoutDashboards(t *testing.T) {
+	ctx, _, _ := promCmdEnv(t)
+	newFakeGrafana(t)
+
+	_, _, err := runGrafanaCmd(t, ctx, grafanaPanelsCmd, addGrafanaPanelsFlags, "--run-id", promTestRunID)
 
 	require.ErrorContains(t, err, "holds no Grafana dashboards")
 }

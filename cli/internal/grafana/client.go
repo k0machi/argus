@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -62,25 +63,70 @@ func (c *Client) Health(ctx context.Context) error {
 	return c.getJSON(ctx, "/api/health", nil)
 }
 
+// searchHit is a dashboard in the answer of Grafana's search.
+type searchHit struct {
+	UID   string `json:"uid"`
+	Title string `json:"title"`
+	URL   string `json:"url"`
+}
+
+// search returns the dashboards whose title holds query, in Grafana's order,
+// without the graph dashboards of PutAdhoc.
+func (c *Client) search(ctx context.Context, query string) ([]searchHit, error) {
+	var hits []searchHit
+	q := url.Values{"type": {"dash-db"}, "query": {query}}
+	if err := c.getJSON(ctx, "/api/search?"+q.Encode(), &hits); err != nil {
+		return nil, fmt.Errorf("searching dashboards: %w", err)
+	}
+	return slices.DeleteFunc(hits, func(h searchHit) bool { return strings.HasPrefix(h.UID, AdhocUIDPrefix) }), nil
+}
+
+// dashboard reads the dashboard of hit, with its panels.
+func (c *Client) dashboard(ctx context.Context, hit searchHit) (Dashboard, error) {
+	var full v2Dashboard
+	if err := c.getJSON(ctx, "/apis/dashboard.grafana.app/v2/namespaces/default/dashboards/"+url.PathEscape(hit.UID), &full); err != nil {
+		return Dashboard{}, fmt.Errorf("reading dashboard %q: %w", hit.Title, err)
+	}
+	return Dashboard{
+		UID:    hit.UID,
+		Slug:   path.Base(hit.URL),
+		Title:  full.Spec.Title,
+		Panels: full.panels(),
+	}, nil
+}
+
+// Dashboards returns every dashboard with its panels, in Grafana's order. It
+// never returns a graph dashboard of PutAdhoc.
+func (c *Client) Dashboards(ctx context.Context) ([]Dashboard, error) {
+	hits, err := c.search(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	dashes := make([]Dashboard, 0, len(hits))
+	for _, hit := range hits {
+		d, err := c.dashboard(ctx, hit)
+		if err != nil {
+			return nil, err
+		}
+		dashes = append(dashes, d)
+	}
+	return dashes, nil
+}
+
 // FindDashboard returns the dashboard whose title is title in any case, or
 // else the first whose title holds it, with its panels. It also returns the
 // titles of the other dashboards that match. It never returns a graph
 // dashboard of PutAdhoc.
 func (c *Client) FindDashboard(ctx context.Context, title string) (Dashboard, []string, error) {
-	var hits []struct {
-		UID   string `json:"uid"`
-		Title string `json:"title"`
-		URL   string `json:"url"`
-	}
-	q := url.Values{"type": {"dash-db"}, "query": {title}}
-	if err := c.getJSON(ctx, "/api/search?"+q.Encode(), &hits); err != nil {
-		return Dashboard{}, nil, fmt.Errorf("searching dashboards: %w", err)
+	hits, err := c.search(ctx, title)
+	if err != nil {
+		return Dashboard{}, nil, err
 	}
 	want := strings.ToLower(title)
 	pick := -1
 	var matches []int
 	for i, hit := range hits {
-		if strings.HasPrefix(hit.UID, AdhocUIDPrefix) || !strings.Contains(strings.ToLower(hit.Title), want) {
+		if !strings.Contains(strings.ToLower(hit.Title), want) {
 			continue
 		}
 		matches = append(matches, i)
@@ -97,17 +143,11 @@ func (c *Client) FindDashboard(ctx context.Context, title string) (Dashboard, []
 			others = append(others, hits[i].Title)
 		}
 	}
-	hit := hits[pick]
-	var full v2Dashboard
-	if err := c.getJSON(ctx, "/apis/dashboard.grafana.app/v2/namespaces/default/dashboards/"+url.PathEscape(hit.UID), &full); err != nil {
-		return Dashboard{}, nil, fmt.Errorf("reading dashboard %q: %w", hit.Title, err)
+	d, err := c.dashboard(ctx, hits[pick])
+	if err != nil {
+		return Dashboard{}, nil, err
 	}
-	return Dashboard{
-		UID:    hit.UID,
-		Slug:   path.Base(hit.URL),
-		Title:  full.Spec.Title,
-		Panels: full.panels(),
-	}, others, nil
+	return d, others, nil
 }
 
 // PutAdhoc writes a new one-panel dashboard of p and returns it. Its panel has
