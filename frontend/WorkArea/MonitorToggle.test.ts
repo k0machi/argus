@@ -36,9 +36,11 @@ describe("MonitorToggle", () => {
         render(MonitorToggleHarness, { testId: "t1", onOuterClick });
 
         const button = await screen.findByRole("button", { name: /Zeus does not investigate/ });
+        expect(button.querySelector("svg")?.classList.contains("bolt-outline")).toBe(true);
         await fireEvent.click(button);
 
-        expect(await screen.findByRole("button", { name: /Zeus investigates the failures/ })).toBeTruthy();
+        const on = await screen.findByRole("button", { name: /Zeus investigates the failures/ });
+        expect(on.querySelector("svg")?.classList.contains("bolt-outline")).toBe(false);
         expect(bodies).toEqual([{ monitored: true }]);
         expect(onOuterClick).not.toHaveBeenCalled();
     });
