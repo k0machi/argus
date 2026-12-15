@@ -1,7 +1,7 @@
 <script lang="ts">
     import { onMount } from "svelte";
     import Fa from "svelte-fa";
-    import { faBell, faBellSlash } from "@fortawesome/free-solid-svg-icons";
+    import { faBolt } from "@fortawesome/free-solid-svg-icons";
     import { fetchJson } from "../Common/ApiUtils";
     import { postJson } from "../Chat/chatApi";
     import { sendMessage } from "../Stores/AlertStore";
@@ -63,5 +63,14 @@
     disabled={!current || working}
     onclick={toggle}
 >
-    <Fa icon={current?.monitored ? faBell : faBellSlash} />
+    <Fa icon={faBolt} class={current?.monitored ? "" : "bolt-outline"} />
 </button>
+
+<style>
+    button :global(svg.bolt-outline path) {
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 40;
+        stroke-linejoin: round;
+    }
+</style>
