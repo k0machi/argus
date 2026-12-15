@@ -33,10 +33,10 @@ agent Skill two ways: `argus skill install` from the CLI, and a zip download.
 | Component | Role |
 |---|---|
 | Feature manifest | `features.json` in the frontend: the list of features. One entry per announcement; an id is never reused |
-| Feature store | Fetches the user's state once per page load and shares the promise on `window` across bundles; marks features learned, optimistically |
+| Feature store | A module singleton that fetches the user's state once per page load; marks features learned, optimistically. Vite emits it in a chunk that both bundles import, and the browser evaluates a module once per page |
 | FeatureHint | A "New" pill next to a control. Shown when tutorials are on, the feature is unlearned, and fewer than 60 days have passed since `released`. A click opens TutorialModal |
-| TutorialModal | Paged steps inside the existing native-dialog ModalWindow: markdown text, one media item per step, Back / Next / Done, the demo link, and a "Don't show tutorials" switch. Any close marks the feature learned |
-| What's new page | Every manifest entry, newest first, with an `#<id>` anchor for email links, a "Show tutorial" button and "Mark all as seen" |
+| TutorialModal | Paged steps inside the existing native-dialog ModalWindow: markdown text, one media item per step, Back / Next / Done, the demo link, and a "Don't mark new features" switch that turns the preference off. Any close marks the feature learned |
+| What's new page | Every manifest entry, newest first, with an `#<id>` anchor for email links, a "Show tutorial" button and "Mark all as seen", which marks the features still unseen |
 | Navbar dot | On the What's new link, shown when tutorials are on and any feature within its hint window is unlearned |
 | Feature API | Reads the state and records learned features for the current user |
 | Preferences | `show_tutorials` joins the existing RuntimeStore-backed preferences; a JSON write route is added next to the existing read route |
@@ -96,7 +96,7 @@ Failure behavior:
 | The state request fails | No hints and no dot; What's new still lists every entry |
 | The learned POST fails | The hint stays hidden for this page load; it shows again on the next load |
 | A media URL fails to load | The step shows its text and the alt text; Next still works |
-| A feature id fails validation | `DataValidationError`, nothing written |
+| A feature id fails validation | The request validation error envelope, nothing written |
 | The skill directory is missing from the bundle | The zip route raises `APIException`; the bundle build fails earlier on its own check |
 
 ## Contracts
@@ -156,8 +156,9 @@ POST /user/preferences        {"key": "show_tutorials", "value": false}
   -> {"status": "ok", "response": {"event_summaries": true, "show_tutorials": false}}
 ```
 
-An invalid id, an empty or oversized list, or an unknown preference key
-gives `{"status": "error", ...}` with `DataValidationError`. The existing
+An invalid id, or an empty or oversized list, fails request validation, and
+an unknown preference key raises `DataValidationError`. Both answer
+`{"status": "error", ...}` and write nothing. The existing
 `GET /user/preferences` gains the `show_tutorials` key.
 
 Pages:
@@ -216,3 +217,8 @@ argus skill print
   Definition of Done for the next feature. (spec)
 - `docs/feature_announcements.md` holds the defined way, and the issue links
   to it. (spec)
+- The bundles share the store through the chunk Vite emits for it, not
+  through a `window` property: the built output imports one chunk from both
+  entries. (build)
+- The first New button sits next to the AI & CLI navbar link, in Jinja
+  markup, so the release exercises the placeholder path. (build)

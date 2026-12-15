@@ -1,13 +1,17 @@
 import asyncio
 import datetime
+import io
 import json
 import logging
+import zipfile
+from pathlib import Path
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from starlette.responses import RedirectResponse, Response
 
 from argus.backend.controller import notifications, team_ui
+from argus.backend.error_handlers import APIException
 from argus.backend.models.web import ArgusRelease, User, WebFileStorage
 from argus.backend.rendering import flash, templates, url_for
 from argus.backend.service.argus_service import ArgusService
@@ -17,6 +21,9 @@ from argus.backend.service.user import UserService, UserServiceException, load_u
 from argus.backend.service.views import UserViewException, UserViewService
 
 LOGGER = logging.getLogger(__name__)
+
+SKILL_NAME = "using-argus-cli"
+SKILL_DIR = Path(__file__).parents[3] / "cli" / "internal" / "skill" / SKILL_NAME
 
 router = APIRouter()
 router.include_router(notifications.router)
@@ -104,6 +111,36 @@ async def issue_links(asgi_request: Request, key: str, user: User = Depends(ui_c
 @router.get("/costs", name="main.cost_explorer")
 async def cost_explorer(asgi_request: Request, user: User = Depends(ui_current_user)):
     return templates.TemplateResponse(asgi_request, "cost_explorer.html.j2", {})
+
+
+@router.get("/whats-new", name="main.whats_new")
+async def whats_new(asgi_request: Request, user: User = Depends(ui_current_user)):
+    return templates.TemplateResponse(asgi_request, "whats_new.html.j2", {})
+
+
+@router.get("/ai", name="main.ai_cli")
+async def ai_cli(asgi_request: Request, user: User = Depends(ui_current_user)):
+    return templates.TemplateResponse(asgi_request, "ai_cli.html.j2", {"skill_name": SKILL_NAME})
+
+
+def _skill_zip() -> bytes:
+    if not SKILL_DIR.is_dir():
+        raise APIException(f"The {SKILL_NAME} skill is not installed with this Argus build")
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for path in sorted(SKILL_DIR.rglob("*")):
+            if path.is_file():
+                archive.write(path, f"{SKILL_NAME}/{path.relative_to(SKILL_DIR).as_posix()}")
+    return buffer.getvalue()
+
+
+@router.get("/ai/skill.zip", name="main.ai_skill_zip")
+async def ai_skill_zip(user: User = Depends(ui_current_user)):
+    return Response(
+        await asyncio.to_thread(_skill_zip),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{SKILL_NAME}.zip"'},
+    )
 
 
 @router.get("/", name="main.home")
@@ -332,8 +369,11 @@ async def update_full_name(asgi_request: Request, new_name: str | None = Form(No
 
 @router.post("/profile/update/preferences", name="main.update_preferences")
 async def update_preferences(asgi_request: Request, event_summaries: str | None = Form(None),
+                             show_tutorials: str | None = Form(None),
                              user: User = Depends(ui_current_user)):
-    await UserService().set_preference(user, "event_summaries", event_summaries is not None)
+    service = UserService()
+    await service.set_preference(user, "event_summaries", event_summaries is not None)
+    await service.set_preference(user, "show_tutorials", show_tutorials is not None)
     flash(asgi_request, "Preferences saved", category="success")
     return _profile_redirect(asgi_request)
 

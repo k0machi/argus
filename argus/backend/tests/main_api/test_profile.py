@@ -1,29 +1,11 @@
-from datetime import UTC, datetime
 import os
 import uuid
 from unittest.mock import ANY
 
 import pytest
-from werkzeug.security import check_password_hash, generate_password_hash
+from werkzeug.security import check_password_hash
 
-from argus.backend.models.web import User, UserRoles, WebFileStorage
-
-
-@pytest.fixture
-async def db_user(argus_db) -> User:
-    user = User(id=uuid.uuid4(), username=f"profile-user-{uuid.uuid4().hex[:8]}",
-                full_name="Profile User", email="profile-user@scylladb.com",
-                password=generate_password_hash("old_password"),
-                roles=[UserRoles.User.value, UserRoles.Admin.value], registration_date=datetime.now(UTC))
-    await user.save()
-    return user
-
-
-@pytest.fixture
-def profile_client(anon_client, db_user, make_session_cookie):
-    """Anonymous client carrying a real session cookie for a persisted user."""
-    anon_client.cookies.set("session", make_session_cookie(user_id=str(db_user.id)))
-    return anon_client
+from argus.backend.models.web import User, WebFileStorage
 
 
 async def test_update_full_name_persists(profile_client, db_user):
@@ -342,3 +324,28 @@ def test_profile_page_renders_event_summaries_switch_state(profile_client):
     assert "checked" in _switch_tag(profile_client)
     profile_client.post("/profile/update/preferences", data={}, follow_redirects=False)
     assert "checked" not in _switch_tag(profile_client)
+
+
+def _show_tutorials(client) -> bool:
+    return client.get("/api/v1/user/preferences").json()["response"]["show_tutorials"]
+
+
+def test_update_preferences_sets_show_tutorials(profile_client):
+    assert _show_tutorials(profile_client) is True
+    profile_client.post("/profile/update/preferences", data={"event_summaries": "on"}, follow_redirects=False)
+    assert _show_tutorials(profile_client) is False
+    assert _event_summaries(profile_client) is True
+
+    profile_client.post("/profile/update/preferences", data={"show_tutorials": "on"}, follow_redirects=False)
+    assert _show_tutorials(profile_client) is True
+    assert _event_summaries(profile_client) is False
+
+
+def test_profile_page_renders_show_tutorials_switch_state(profile_client):
+    def switch_tag() -> str:
+        page = profile_client.get("/profile/").text
+        return page[page.index('id="formShowTutorials"'):].split(">", 1)[0]
+
+    assert "checked" in switch_tag()
+    profile_client.post("/profile/update/preferences", data={}, follow_redirects=False)
+    assert "checked" not in switch_tag()

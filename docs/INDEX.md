@@ -136,6 +136,8 @@ Located in `docs/`. Single-topic notes, outside the standards.
   family rollup, findings, and when it refreshes.
 - `release_plans.md` — release plan labels: adding, removing and filtering them in the planner,
   the plan-label filter on the dashboards, the command line flags, and running a plan from the chat.
+- `feature_announcements.md` — announcing a feature: the manifest entry that drives the What's new page,
+  the navbar dot, the New button and its tutorial; the demo link; where to place the button.
 - `release_chat.md` — the shared chat of a release or a view: asking, running tests through
   confirmation cards and adjusting them, plan edits, Auto mode, memories and findings, context
   compaction, and setting up the model, MCP servers, the prompt and skills.

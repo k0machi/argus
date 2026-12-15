@@ -1,0 +1,75 @@
+{% extends "base.html.j2" %}
+
+{% block title %}
+AI & CLI
+{% endblock %}
+
+{% block body %}
+<div class="container my-3">
+<div class="border rounded bg-white shadow-sm p-2 p-md-3 d-flex flex-column gap-2 gap-md-3">
+    <div>
+        <h1 class="h4 mb-1">Use Argus from your AI agent</h1>
+        <p class="text-muted mb-0">
+            An AI agent such as Claude Code reads and changes Argus through the <code>argus</code> command-line tool.
+            Argus has no MCP server: the CLI is the interface, and a Skill tells the agent how to use it.
+        </p>
+    </div>
+
+    <div class="rounded bg-light-one p-1 p-md-2 d-flex flex-column gap-1 gap-md-2">
+        <section class="bg-white rounded shadow-sm p-2 p-md-3" aria-labelledby="aiInstall">
+            <h2 class="h5" id="aiInstall">1. Install the CLI</h2>
+            <p>
+                Download the latest <code>cli/v*</code> archive for your platform from the
+                <a href="https://github.com/scylladb/argus/releases" target="_blank" rel="noopener noreferrer">releases page</a>
+                and put the <code>argus</code> binary on your <code>PATH</code>. On Linux amd64:
+            </p>
+<pre class="bg-light rounded p-2"><code>VERSION=$(curl -sL https://api.github.com/repos/scylladb/argus/releases | grep -oP '"tag_name":\s*"cli/v\K[^"]+' | head -1)
+mkdir -p ~/.local/bin
+curl -sL "https://github.com/scylladb/argus/releases/download/cli/v${VERSION}/argus_${VERSION}_linux_amd64.tar.gz" | tar xz -C ~/.local/bin argus
+argus version</code></pre>
+        </section>
+
+        <section class="bg-white rounded shadow-sm p-2 p-md-3" aria-labelledby="aiAuth">
+            <h2 class="h5" id="aiAuth">2. Sign in</h2>
+            <p>On your own machine, sign in through the browser once. The credentials stay in the system keychain.</p>
+<pre class="bg-light rounded p-2"><code>argus auth</code></pre>
+            <p class="mb-0">
+                On a CI host or a server without a browser, set <code>ARGUS_AUTH_TOKEN</code> to an API token from your
+                <a href="{{ url_for('main.profile') }}">profile</a>, and <code>ARGUS_CF_ACCESS_CLIENT_ID</code> with
+                <code>ARGUS_CF_ACCESS_CLIENT_SECRET</code> to a Cloudflare Access service token.
+            </p>
+        </section>
+
+        <section class="bg-white rounded shadow-sm p-2 p-md-3" aria-labelledby="aiSkill">
+            <h2 class="h5" id="aiSkill">3. Give your agent the Skill</h2>
+            <p>The CLI carries the <code>{{ skill_name }}</code> Skill for its own version. For Claude Code:</p>
+<pre class="bg-light rounded p-2"><code>argus skill install</code></pre>
+            <p>
+                For a harness that reads an <code>AGENTS.md</code> file or a system prompt, print the Skill and add it there:
+            </p>
+<pre class="bg-light rounded p-2"><code>argus skill print &gt;&gt; AGENTS.md</code></pre>
+            <p class="mb-0">
+                Or download the Skill and unpack it into the skills directory of your harness,
+                <code>~/.claude/skills/</code> for Claude Code:
+                <a href="{{ url_for('main.ai_skill_zip') }}" download><i class="fas fa-download" aria-hidden="true"></i> {{ skill_name }}.zip</a>
+            </p>
+        </section>
+
+        <section class="bg-white rounded shadow-sm p-2 p-md-3" aria-labelledby="aiPrompts">
+            <h2 class="h5" id="aiPrompts">4. Ask</h2>
+            <p>Paste an Argus link or name a test, then ask in plain words. For example:</p>
+            <ul class="mb-0">
+                <li>Why did this run fail? <span class="text-muted">(with a run link)</span></li>
+                <li>Which runs assigned to me still need investigation?</li>
+                <li>Which nemesis was running when the first error event of this run fired?</li>
+                <li>Compare the throughput table of the last ten runs of this test.</li>
+                <li>Link this Jira issue to the run and to its first error event.</li>
+            </ul>
+            <p class="text-muted small mt-2 mb-0">
+                The Skill tells the agent to ask you before it comments, links an issue, changes a plan or triggers a build.
+            </p>
+        </section>
+    </div>
+</div>
+</div>
+{% endblock %}

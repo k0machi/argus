@@ -97,8 +97,12 @@ worker keeps in memory. A request rebuilds it from three table scans once it is
 - **Structure**: one directory per feature area, in PascalCase, with the main
   component named after the directory. `Stores/` holds shared state.
   `Common/` holds helpers and type definitions.
-- **Entry points**: `vite.config.ts` declares 25. Each one loads from a Jinja
+- **Entry points**: `vite.config.ts` declares 29. Each one loads from a Jinja
   template in `templates/`.
+- **Feature announcements**: `Features/features.json` lists the announced
+  features. It drives the What's new page, the navbar dot and the New
+  buttons with their tutorials; the backend stores only which features each
+  user has learned. See `docs/feature_announcements.md`.
 
 ### Command line tool
 
@@ -108,7 +112,10 @@ worker keeps in memory. A request rebuilds it from three table scans once it is
 - **Structure**: Go module with `cmd/`, `internal/`, `main.go` and a
   `Makefile`.
 - **Command groups**: auth, config, logs, metrics, pytest results, test runs,
-  search, ssh, users and views.
+  search, ssh, users, views and skill.
+- **Agent Skill**: `internal/skill/using-argus-cli/` is embedded in the binary
+  (`argus skill install`, `argus skill print`). The release bundle carries the
+  same directory, and the AI & CLI page serves it as a zip.
 - **Credentials**: the system keyring. macOS Keychain, Windows Credential
   Manager or `pass` on Linux. The tool manages `cloudflared` for Cloudflare
   Access.

@@ -72,13 +72,15 @@ echo "==> Source tree"
 # bundle. It reads the last commit, so commit before you build.
 #
 # WHAT A HOST RUNS, and nothing else: the package, the factory,
-# gunicorn's configuration, the templates, the static tree and the dated
-# migration scripts an operator runs by hand. The test suites and the event
+# gunicorn's configuration, the templates, the static tree, the agent Skill
+# that the AI & CLI page serves as a zip, and the dated migration scripts an
+# operator runs by hand. The test suites and the event
 # summarization eval harness describe the repository to a developer and stay
 # out. storage/ is not listed on purpose: the deployment links the persistent
 # uploads at that path, and a directory there would stop it.
 git archive --format=tar HEAD -- \
     argus argus_backend.py gunicorn.conf.py templates public scripts/migration \
+    cli/internal/skill/using-argus-cli \
     ':(exclude)argus/backend/tests' \
     ':(exclude)argus/backend/plugins/sct/events/eval' \
     | tar -x -C "$BUNDLE"
@@ -246,6 +248,7 @@ print('qatools_health   :', qatools_health.__file__)
 "
     [ -f "$RELOCATED/public/dist/main.bundle.js" ] || { echo "error: the built frontend is not in the bundle" >&2; exit 1; }
     [ -f "$RELOCATED/templates/base.html.j2" ] || { echo "error: the templates are not in the bundle" >&2; exit 1; }
+    [ -f "$RELOCATED/cli/internal/skill/using-argus-cli/SKILL.md" ] || { echo "error: the agent Skill is not in the bundle" >&2; exit 1; }
     [ "$(cat "$RELOCATED/VERSION")" = "$VERSION" ] || { echo "error: VERSION disagrees with $VERSION" >&2; exit 1; }
     [ ! -e "$RELOCATED/storage" ] || { echo "error: the bundle carries storage/, which the deployment links" >&2; exit 1; }
     echo "assets, version  : ok"

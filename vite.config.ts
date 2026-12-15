@@ -49,6 +49,8 @@ export default defineConfig({
                 teams: "./frontend/teams.js",
                 issueLinks: "./frontend/issue-links.js",
                 costExplorer: "./frontend/cost-explorer.js",
+                featureHints: "./frontend/feature-hints.js",
+                whatsNew: "./frontend/whats-new.js",
             },
             output: {
                 entryFileNames: "[name].bundle.js",

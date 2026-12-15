@@ -10,6 +10,7 @@ from coodie.exceptions import DocumentNotFound
 
 from argus.backend.models.github_issue import GithubIssue, IssueAssignee, IssueLabel, IssueLink
 from argus.backend.models.jira import JiraIssue
+from argus.backend.models.learned_feature import UserLearnedFeature
 from argus.backend.models.monitored import ArgusInvestigationQueue, ArgusMonitoredGroup, ArgusMonitoredTest
 from argus.backend.models.plan import ArgusReleasePlan
 from argus.backend.models.pytest import PytestResultTable, PytestResultTableOld, PytestUserField
@@ -464,6 +465,7 @@ USED_MODELS: list[type[Document]] = [
     ReleasePlannerComment,
     Team,
     ArgusNotification,
+    UserLearnedFeature,
     ArgusGenericResultMetadata,
     ArgusGenericResultData,
     ArgusBestResultData,
