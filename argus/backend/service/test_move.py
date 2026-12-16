@@ -312,7 +312,8 @@ class TestMoveService:
                           runs: list[tuple[PluginInfoBase, PluginModelBase]]) -> _MergeRows:
         plans = await ArgusReleasePlan.find(release_id=source.release_id).all()
         pytest_results = await gather_limited(
-            PytestResultTable.find(run_id=run.id).only("name", "status", "id").all() for _, run in runs)
+            PytestResultTable.find(run_id=run.id).only("name", "status", "id").all()
+            for plugin, run in runs if plugin.name == "generic")
         return _MergeRows(
             issue_links=await IssueLink.find(test_id=source.id).only("run_id", "issue_id").all(),
             comments=await ArgusTestRunComment.find(test_id=source.id).only("id", "posted_at").all(),
