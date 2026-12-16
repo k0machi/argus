@@ -70,9 +70,12 @@ flowchart TD
     C --> E[Summary: rows per table, failed units]
 ```
 
-Each stage starts all its units at once. A unit is one coroutine: a whole
-catalog table, one release query, or one `(table, partition)` pair. One
-semaphore caps the requests in flight across reads and writes. A unit reads
+A unit is one coroutine: a whole catalog table, one release query, or one
+`(table, partition)` pair. Stage 1 starts its units at once. Stage 2 runs
+one unit per partition, about 1.4 million for `scylla-master`, so
+`--concurrency` workers pull them from a generator, and a unit exists only
+while a worker runs it. One semaphore caps the requests in flight across
+reads and writes. A unit reads
 every page of its partition, then writes the rows as concurrent futures.
 In stage 2 a unit chains what depends on its rows:
 - the run config copy writes the derived `run_config_param` and
