@@ -3,13 +3,15 @@
 ## Overview
 
 Each submitted pytest result also goes to a new table partitioned by run,
-`pytest_result_by_run`. The pytest widget resolves its release or view into
-tests, takes the runs of those tests that started in the time window from
-`generic_run`, a partition slice per test, and reads one partition per run. It
-filters, counts and charts that scoped set, and lists its newest 500. The
-`test_id` and `release_id` indexes of `pytest_v2` go away. `argus pytest results`
-takes a release, a view or a test. A script copies the last 90 days of results
-into the new table.
+`pytest_result_by_run_v1`. The pytest widget resolves its release or view into
+tests, and takes the runs of those tests that started in the time window from
+`generic_run`, one partition slice per test. A settled run's status counts per
+day come from `pytest_run_summary_v1`, which the widget writes on its first read
+of the run. The widget reads a run's results partition only for a run without a
+summary, for the newest 500 hits, or for a filter on the rows. The `test_id`
+and `release_id` indexes of `pytest_v2` go away. `argus pytest results` takes a
+release, a view or a test. A script copies the last 90 days of results into the
+new table.
 
 ## Constraints
 
@@ -31,8 +33,11 @@ into the new table.
 ### Write
 
 `submit_pytest_result` looks up the run, as it does today. When the run
-exists, it writes the `pytest_v2` row, then the `pytest_result_by_run` row with
-the user fields as a map, then the `pytest_user_field` rows. When the run does
+exists, it writes the `pytest_v2` row, then the `pytest_result_by_run_v1` row
+with the user fields as a frozen map, then the `pytest_user_field` rows. The
+collections are frozen: inserting a whole non-frozen collection writes a
+tombstone per row, and a read of a run's partition would then go through one
+tombstone per result. When the run does
 not exist, it writes only the `pytest_v2` and `pytest_user_field` rows, and
 logs the warning it logs today. Writes per result: the row, the `run_id` index
 and the new row, 3 in all.
@@ -47,7 +52,14 @@ sequenceDiagram
     W->>A: GET .../pytest/{release|view|test}/{id}/results?after&before&status[]...
     A->>DB: tests of the scope (argus_test_v2 by release index / by id)
     A->>DB: per test: generic_run WHERE build_id = ? AND start_time in window
-    A->>DB: per run: pytest_result_by_run WHERE run_id = ?
+    A->>DB: per run: pytest_run_summary_v1 WHERE run_id = ?
+    alt a filter on the rows (test, markers[], query, filters[])
+        A->>DB: per run: pytest_result_by_run_v1 WHERE run_id = ?
+    else the status filter only
+        A->>DB: per run without a summary: pytest_result_by_run_v1
+        A->>DB: newest runs with a kept status, 16 at a time, until 500 hits
+    end
+    A->>DB: a settled run read without a summary: write its summary
     A-->>W: total, pieChart, barChart, newest 500 hits with build_id and build_number
 ```
 
@@ -62,30 +74,40 @@ selects runs, not single results, so a run that started before `after` is left
 out whole. When `after` is missing or not a number, the API takes 30 days back,
 as the frontend does, so no request reads the whole history of a job.
 
-The status, the `test` name substring, the markers, the `query` regex and the
-user-field filters apply in the API to the rows read. The `user_fields` column
-is read only when the request carries a user-field filter. Each hit carries
-`user_fields` only then, and the row keeps fetching its fields from
-`/pytest/{name}/{id}/fields`. The total, the pie chart and the bar chart count
-every row left after the filters. The hits are the newest 500 by result
-timestamp.
+A summary row holds the number of results of a run per day and status. The
+day is the day of the result's session timestamp, or of the result's own
+timestamp when it has none. A run is settled when it ended more than an hour
+ago, or started more than 3 days ago. The widget writes the summary of a settled
+run it read; it never writes one for a run still receiving results. A result
+that reaches a run after its summary was written is missing from the counts,
+though it shows among the hits.
+
+With the status filter alone, the total, the pie chart and the bar chart add up
+the summaries, and the counts of the runs read without one, for the kept
+statuses. The hits come from the newest runs that hold a kept status. With a
+filter on the rows, the API reads every run's partition, filters the rows, and
+counts what is left. The `user_fields` column is read only when the request
+carries a user-field filter. Each hit carries `user_fields` only then, and the
+row keeps fetching its fields from `/pytest/{name}/{id}/fields`. The hits are
+the newest 500 by result timestamp. Partitions are read 16 at a time.
 
 | Condition | Behavior |
 |---|---|
 | The release, the view or the test does not exist | `APIException`, status `error` |
 | The scope holds no generic test, or no run in the window | Empty result: total 0, empty charts |
-| A run has no row in `pytest_result_by_run` (older than the backfill) | It adds nothing |
+| A run has no row in `pytest_result_by_run_v1` (older than the backfill) | It adds nothing |
 
 ### Test move
 
 A merge moves the source test's runs to the target test. It finds the
 `pytest_v2` rows it updates through those runs and the `run_id` index, instead
-of the `test_id` index. `pytest_result_by_run` holds no test or release id,
-so a move does not touch it.
+of the `test_id` index. The two new tables hold no test or release id, so a
+move does not touch them.
 
 ### Release cleanup
 
-Deleting a run also deletes its `pytest_result_by_run` partition.
+Deleting a run also deletes its `pytest_result_by_run_v1` and
+`pytest_run_summary_v1` partitions.
 
 ### Deploy
 
@@ -96,7 +118,7 @@ sequenceDiagram
     participant R as Release
     participant C as Backfill script
     participant DB as ScyllaDB
-    O->>S: create argus_tablets.pytest_result_by_run
+    O->>S: create pytest_result_by_run_v1 and pytest_run_summary_v1
     O->>R: flip to the new release (writes the new table)
     O->>C: copy runs that started in the last 90 days
     O->>DB: DROP INDEX pytest_v2_test_id_idx, pytest_v2_release_id_idx
@@ -104,27 +126,35 @@ sequenceDiagram
 
 The backfill lists the generic runs whose `start_time` is in the last 90 days.
 For each run it reads the `pytest_v2` rows through the `run_id` index and their
-`pytest_user_field` rows, and writes the `pytest_result_by_run` rows. A row
-the new release has already written is written again with the same values, so a
-re-run is safe. About 4 thousand runs and 5.4 million rows in production.
+`pytest_user_field` rows, and writes the `pytest_result_by_run_v1` rows and,
+for a settled run, its summary. A row the new release has already written is
+written again with the same values, so a re-run is safe. About 4 thousand runs
+and 5.4 million rows in production.
 
 ## Contracts
 
 ### Outputs
 
 ```sql
-CREATE TABLE argus_tablets.pytest_result_by_run (
+CREATE TABLE argus_tablets.pytest_result_by_run_v1 (
     run_id uuid,
     name text,
     id timestamp,
     status text,
     duration double,
     message text,
-    markers list<text>,
+    markers frozen<list<text>>,
     session_timestamp timestamp,
     test_type text,
-    user_fields map<text, text>,
+    user_fields frozen<map<text, text>>,
     PRIMARY KEY (run_id, name, id)
+);
+CREATE TABLE argus_tablets.pytest_run_summary_v1 (
+    run_id uuid,
+    day ascii,        -- YYYY-MM-DD
+    status text,
+    results int,
+    PRIMARY KEY (run_id, day, status)
 );
 DROP INDEX argus.pytest_v2_test_id_idx;
 DROP INDEX argus.pytest_v2_release_id_idx;
@@ -173,7 +203,8 @@ Exactly one scope flag is required; the command refuses none or two. Without
 
 | Risk | Response |
 |---|---|
-| The busiest release, 530 thousand rows over 30 days, exceeds 2 seconds in the API | Measure on dev with a release of that size before the PR. If it is slower, a per-run status summary table serves the charts, decided at build |
+| A filter on the rows reads every result of the scope: ~3 seconds for the busiest release | Measured on dev with 400 runs and 540 thousand results: the status filter alone answers in 0.3 to 0.5 seconds, a marker, text or user-field filter in 2.6 to 3.3 seconds, the first read before the summaries exist in about 3 seconds |
+| A summary misses a result that arrives after its run settled | A run settles an hour after it ends, or 3 days after it starts |
 | The widget shows nothing for results older than 90 days | Stated in the intent; the window defaults to 30 days |
 | A deploy without the backfill leaves the widget empty | The backfill runs right after the flip; the runbook sits in the script's docstring |
 | An old worker reads a dropped index | The indexes are dropped after the flip, as the last step |
@@ -181,7 +212,7 @@ Exactly one scope flag is required; the command refuses none or two. Without
 ## Deferred work
 
 - Retiring `pytest_user_field`: the per-row fields endpoint can read the new map.
-- Moving the run page to `pytest_result_by_run`, then dropping the `run_id`
+- Moving the run page to `pytest_result_by_run_v1`, then dropping the `run_id`
   index, once the history it needs is copied.
 
 ## Decisions
@@ -196,3 +227,7 @@ Exactly one scope flag is required; the command refuses none or two. Without
 - The backfill copies 90 days, not the whole history. (spec)
 - The `run_id` index stays, for the run page, the cleanup, the move and the
   backfill. (spec)
+- A per-run summary serves the counts. Reading every result of the busiest
+  release took 2.5 seconds before any filtering, measured on dev. (build)
+- The summary is written on read, not on submit: a counter per result would add
+  a write to every submission and count a retried one twice. (build)
