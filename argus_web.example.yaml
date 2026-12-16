@@ -13,6 +13,9 @@ SCYLLA_PASSWORD: cassandra
 SCYLLA_KEYSPACE_NAME: argus_tablets
 # Replication factor that dev-db/seed_data.py --create-keyspace uses (default 1)
 # SCYLLA_REPLICATION_FACTOR: 3
+# Keyspace of the tables that need tablets (SCT events, event embeddings); default argus_tablets.
+# Staging sets it to its own keyspace, see docs/staging_snapshot.md.
+# SCYLLA_TABLETS_KEYSPACE_NAME: argus_tablets
 
 # Which login methods to enable
 # Enable Cloudflare Access JWT auth by adding "cf" to LOGIN_METHODS.

@@ -12,6 +12,7 @@ from coodie import Ascii, ClusteringKey, Indexed, PrimaryKey
 from coodie.exceptions import DocumentNotFound
 from coodie.aio import Document
 
+from argus.backend.models.keyspaces import TABLETS_KEYSPACE
 from argus.backend.models.run_config import RunConfigParamByRun
 from argus.backend.models.web import ArgusRelease, ArgusTest, ReleaseDistinctVersions, ReleaseDistinctImages
 from argus.backend.plugins.core import ROLLUP_COLUMNS, PluginModelBase
@@ -118,7 +119,7 @@ class SCTEvent(Document):
 
     class Settings:
         name = "sct_event"
-        keyspace = "argus_tablets"
+        keyspace = TABLETS_KEYSPACE
 
     @classmethod
     def _sync_additional_rules(cls, session: Session):

@@ -64,16 +64,20 @@ The release, runs, test and run scopes follow the graph that
 ```mermaid
 flowchart TD
     A[Resolve release names] -->|unknown name| X[Exit with the near matches]
-    A --> B[Stage 1: catalog tables + release tables + run tables]
-    B -->|run ids, test ids, months| C[Stage 2: every run and test partition]
-    C -->|copied run config rows| D[Stage 3: derived tables]
-    D --> E[Summary: rows per table, failed units]
+    A --> B[Stage 1: catalog tables + release tables + runs by release_id]
+    B -->|release tests| R[Runs by the build_id of each release test]
+    R -->|run ids, test ids, months| C[Stage 2: every run and test partition]
+    C --> E[Summary: rows per table, failed units]
 ```
 
 Each stage starts all its units at once. A unit is one coroutine: a whole
 catalog table, one release query, or one `(table, partition)` pair. One
-semaphore caps the requests in flight across reads and writes. A unit pages
-its read and writes each page's rows as concurrent futures.
+semaphore caps the requests in flight across reads and writes. A unit reads
+every page of its partition, then writes the rows as concurrent futures.
+In stage 2 a unit chains what depends on its rows:
+- the run config copy writes the derived `run_config_param` and
+  `run_config_param_value_index_v1` rows;
+- the result metadata copy starts the `(test_id, name)` result partitions.
 
 Each table copies the columns both sides have. A table is read from the
 source keyspace its model maps to: the main source keyspace, or the tablets
@@ -86,6 +90,7 @@ covers production before and after the ARGUS-50 move of `sct_event`.
 | A source keyspace equals a destination keyspace | Exit before copying |
 | A table is missing on one side | Skip it, name it in the summary |
 | A column is missing on one side | Copy the shared columns |
+| A partition holds only static columns | Write its partition key and static columns with `INSERT ... VALUES (fromJson(?), ...)`, since `INSERT JSON` demands the clustering key |
 | A unit's request fails | Log the table and key, count it, go on; exit non-zero at the end |
 | The command stops halfway | The rows written stay; a re-run completes them |
 
@@ -131,16 +136,29 @@ CREATE KEYSPACE argus_staging
 ### Module API
 
 ```python
+@dataclass(frozen=True)
+class KeyspacePair:
+    main: str
+    tablets: str
+
+
 @dataclass(slots=True)
 class SnapshotReport:
     rows: dict[str, int]          # table -> rows written
     skipped: dict[str, str]       # table -> reason
     failed: list[str]             # "<table> <key>: <error>"
+    units: int                    # units finished
 
 
-async def snapshot_releases(release_names: Sequence[str], *, source_keyspace: str,
-                            source_tablets_keyspace: str, concurrency: int) -> SnapshotReport: ...
+class SnapshotError(Exception): ...
+
+
+async def snapshot_releases(release_names: Sequence[str], *, source: KeyspacePair, destination: KeyspacePair,
+                            concurrency: int,
+                            on_progress: Callable[[SnapshotReport], None] | None = None) -> SnapshotReport: ...
 ```
+
+The command passes the configured keyspaces as `destination`.
 
 ## Risks
 
@@ -169,3 +187,4 @@ async def snapshot_releases(release_names: Sequence[str], *, source_keyspace: st
 - The command is a subcommand of the Python maintenance CLI `argus.backend.cli`. (spec)
 - `sct_unprocessed_events` and `argus_investigation_queue_v1` are skipped. They are production work queues that staging would process again. (spec)
 - Catalog tables copy whole, so views, plans and issues keep every reference they hold. (spec)
+- `snapshot_releases` takes the destination keyspaces as an argument, so a test copies into a keyspace of its own while the app stays bound to the source. (build)
