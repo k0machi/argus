@@ -3,10 +3,11 @@ import asyncio
 import json
 import logging
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
+from functools import partial
 from typing import Any
 from uuid import UUID
 
@@ -146,8 +147,8 @@ class _TableCopy:
     partition_and_static: frozenset[str]
 
     def insert(self, row: dict) -> tuple[str, list[str]]:
-        """The statement and values that write ``row``; a partition holding only static columns has no
-        clustering key, which INSERT JSON refuses."""
+        """The statement and values that write ``row``: INSERT JSON, or the partition key and static
+        columns through fromJson when the row carries no clustering key."""
         if all(row.get(name) is not None for name in self.clustering):
             return f"INSERT INTO {self.destination} JSON ? DEFAULT UNSET", [json.dumps(row)]
         names = [name for name in row if name in self.partition_and_static]
@@ -348,23 +349,38 @@ async def snapshot_releases(release_names: Sequence[str], *, source: KeyspacePai
         selection.add_runs(table, task.result(), release_ids)
     selection.test_ids.update(UUID(test["id"]) for test in tests)
 
-    async with asyncio.TaskGroup() as group:
-        for run_id in selection.run_ids:
-            for table, key in scoped(Scope.RUN):
-                if table != "run_config_param_by_run_v1":
-                    group.create_task(copier.copy(table, f"{key} = ?", [run_id]))
-            group.create_task(_copy_run_config(copier, run_id))
-        for run_id in selection.sct_run_ids:
-            for table, key in scoped(Scope.SCT_RUN):
-                group.create_task(copier.copy(table, f"{key} = ?", [run_id]))
-            for severity in SCTEventSeverity:
-                group.create_task(copier.copy("sct_event", "run_id = ? AND severity = ?", [run_id, severity.value]))
-        for test_id in selection.test_ids:
-            for table, key in scoped(Scope.TEST):
-                if table != "generic_result_metadata_v1":
-                    group.create_task(copier.copy(table, f"{key} = ?", [test_id]))
-            group.create_task(_copy_test_results(copier, test_id))
-        for month, release_id in selection.cost_months:
-            group.create_task(copier.copy("run_cost_by_month_v1", "month = ? AND release_id = ?", [month, release_id]))
-
+    await run_units(_partition_units(copier, selection), workers=concurrency)
     return copier.report
+
+
+def _partition_units(copier: _Copier, selection: _Selection) -> Iterator[Callable[[], Awaitable[Any]]]:
+    for run_id in selection.run_ids:
+        for table, key in scoped(Scope.RUN):
+            if table != "run_config_param_by_run_v1":
+                yield partial(copier.copy, table, f"{key} = ?", [run_id])
+        yield partial(_copy_run_config, copier, run_id)
+    for run_id in selection.sct_run_ids:
+        for table, key in scoped(Scope.SCT_RUN):
+            yield partial(copier.copy, table, f"{key} = ?", [run_id])
+        for severity in SCTEventSeverity:
+            yield partial(copier.copy, "sct_event", "run_id = ? AND severity = ?", [run_id, severity.value])
+    for test_id in selection.test_ids:
+        for table, key in scoped(Scope.TEST):
+            if table != "generic_result_metadata_v1":
+                yield partial(copier.copy, table, f"{key} = ?", [test_id])
+        yield partial(_copy_test_results, copier, test_id)
+    for month, release_id in selection.cost_months:
+        yield partial(copier.copy, "run_cost_by_month_v1", "month = ? AND release_id = ?", [month, release_id])
+
+
+async def run_units(units: Iterable[Callable[[], Awaitable[Any]]], *, workers: int) -> None:
+    """Run every unit, ``workers`` at a time, creating each one only when a worker is free."""
+    pending = iter(units)
+
+    async def worker() -> None:
+        for unit in pending:
+            await unit()
+
+    async with asyncio.TaskGroup() as group:
+        for _ in range(workers):
+            group.create_task(worker())
