@@ -5,7 +5,7 @@ from uuid import UUID
 from pydantic import Field
 from cassandra.util import uuid_from_time
 from cassandra.cluster import Session
-from coodie import ClusteringKey, Double, Indexed, PrimaryKey, TimeUUID
+from coodie import Ascii, ClusteringKey, Double, Frozen, Indexed, PrimaryKey, TimeUUID
 from coodie.aio import Document
 
 from argus.common.enums import PytestStatus
@@ -64,8 +64,8 @@ class PytestResultTable(Document):
         default_factory=lambda: datetime.now(tz=UTC))
     test_type: str
     run_id: Annotated[UUID, Indexed()]
-    test_id: Annotated[Optional[UUID], Indexed()] = None
-    release_id: Annotated[Optional[UUID], Indexed()] = None
+    test_id: Optional[UUID] = None
+    release_id: Optional[UUID] = None
     duration: Annotated[Optional[float], Double()] = None
     message: Optional[str] = None
     test_timestamp: datetime  # timestamp for the submitted test
@@ -74,6 +74,37 @@ class PytestResultTable(Document):
 
     class Settings:
         name = "pytest_v2"
+
+
+class PytestResultByRun(Document):
+    run_id: Annotated[UUID, PrimaryKey()]
+    name: Annotated[str, ClusteringKey(clustering_key_index=0)]
+    id: Annotated[datetime, ClusteringKey(clustering_key_index=1)]
+    status: str
+    test_type: Optional[str] = None
+    duration: Annotated[Optional[float], Double()] = None
+    message: Optional[str] = None
+    session_timestamp: Optional[datetime] = None
+    markers: Annotated[list[str], Frozen()] = Field(default_factory=list)
+    user_fields: Annotated[dict[str, str], Frozen()] = Field(default_factory=dict)
+
+    class Settings:
+        name = "pytest_result_by_run_v1"
+        keyspace = "argus_tablets"
+
+    def __init__(self, **kwargs):
+        super().__init__(**{key: value for key, value in kwargs.items() if value is not None})
+
+
+class PytestRunSummary(Document):
+    run_id: Annotated[UUID, PrimaryKey()]
+    day: Annotated[str, Ascii(), ClusteringKey(clustering_key_index=0)]
+    status: Annotated[str, ClusteringKey(clustering_key_index=1)]
+    results: int
+
+    class Settings:
+        name = "pytest_run_summary_v1"
+        keyspace = "argus_tablets"
 
 
 class PytestUserField(Document):

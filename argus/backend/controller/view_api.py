@@ -232,13 +232,3 @@ async def view_resolve_tests(view_id: UUID, user: User = Depends(api_current_use
         "status": "ok",
         "response": res
     })
-
-
-@router.get("/{view_id}/pytest/results", name="api.view_api.view_get_pytest_results")
-async def view_get_pytest_results(view_id: UUID, user: User = Depends(api_current_user)):
-    service = UserViewService()
-    res = await service.get_pytest_view_results(view_id)
-    return APIResponse({
-        "status": "ok",
-        "response": res
-    })

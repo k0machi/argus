@@ -41,10 +41,10 @@ async def get_view_pytest_results(asgi_request: Request, view_id: UUID,
     })
 
 
-@router.get("/pytest/results", name="api.view_api.pytest.get_pytest_results")
-async def get_pytest_results(asgi_request: Request, user: User = Depends(api_current_user)):
+@router.get("/pytest/test/{test_id}/results", name="api.view_api.pytest.get_test_pytest_results")
+async def get_test_pytest_results(asgi_request: Request, test_id: UUID, user: User = Depends(api_current_user)):
     service = PytestViewService()
-    res = await service.result_filter(asgi_request.query_params)
+    res = await service.test_results(test_id, asgi_request.query_params)
     return APIResponse({
         "status": "ok",
         "response": res

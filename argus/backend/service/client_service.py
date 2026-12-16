@@ -14,7 +14,7 @@ from coodie.exceptions import DocumentNotFound
 from coodie.aio import Document
 
 from argus.backend.error_handlers import DataValidationError
-from argus.backend.models.pytest import PytestResultTable, PytestSubmitData, PytestUserField
+from argus.backend.models.pytest import PytestResultByRun, PytestResultTable, PytestSubmitData, PytestUserField
 from argus.backend.models.result import ArgusGenericResultMetadata, ArgusGenericResultData
 from argus.backend.models.run_config import (
     NAME_BUCKET,
@@ -82,17 +82,29 @@ class ClientService:
             f.field_value = value
             fields.append(f)
 
-        try:
-            run: GenericRun = await AVAILABLE_PLUGINS.get("generic").model.find(
-                id=new_result.run_id).only("id", "release_id", "test_id").first()
-            if run is None:
-                raise DocumentNotFound(f"Run {new_result.run_id} not found")
+        run: GenericRun | None = await AVAILABLE_PLUGINS.get("generic").model.find(
+            id=new_result.run_id).only("id", "release_id", "test_id").first()
+        if run:
             new_result.release_id = run.release_id
             new_result.test_id = run.test_id
-        except DocumentNotFound:
+        else:
             LOGGER.warning("RunId %s does not exist - result will be not be indexed for a release/view", new_result.run_id)
 
         await new_result.save()
+        if run:
+            await PytestResultByRun(
+                run_id=new_result.run_id,
+                name=new_result.name,
+                id=new_result.id,
+                status=new_result.status,
+                test_type=new_result.test_type,
+                duration=new_result.duration,
+                message=new_result.message,
+                session_timestamp=new_result.session_timestamp,
+                markers=new_result.markers,
+                user_fields={field: str(value) for field, value in request_data.get("user_fields", {}).items()
+                             if value is not None},
+            ).save()
         for f in fields:
             await f.save()
         return {

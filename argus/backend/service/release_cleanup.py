@@ -8,7 +8,7 @@ from argus.backend.models.argus_ai import (
     SCTErrorEventEmbedding,
 )
 from argus.backend.models.github_issue import IssueLink
-from argus.backend.models.pytest import PytestResultTable, PytestResultTableOld, PytestUserField
+from argus.backend.models.pytest import PytestResultByRun, PytestResultTable, PytestResultTableOld, PytestRunSummary, PytestUserField
 from argus.backend.models.result import (
     ArgusBestResultData,
     ArgusGenericResultData,
@@ -32,6 +32,8 @@ from argus.backend.service.release_manager import ReleaseManagerService
 LOGGER = logging.getLogger(__name__)
 
 RUN_PARTITION_TABLES = (
+    PytestResultByRun,
+    PytestRunSummary,
     RunConfiguration,
     RunConfigParamByRun,
     IssueLink,

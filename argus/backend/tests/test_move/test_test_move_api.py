@@ -354,6 +354,8 @@ async def test_merge_of_generic_jobs_moves_their_pytest_results(api_client, rele
     assert set(_runs(api_client, target.id)) == {run_id}
     results = _ok(api_client.get(f"{API_PREFIX}/run/{run_id}/pytest/results"))
     assert [row["test_id"] for row in results] == [str(target.id)]
+    widget = _ok(api_client.get(f"{API_PREFIX}/views/widgets/pytest/test/{target.id}/results"))
+    assert [hit["run_id"] for hit in widget["hits"]] == [run_id]
 
 
 async def test_a_failed_jenkins_delete_keeps_the_source_until_the_move_runs_again(

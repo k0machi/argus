@@ -8,7 +8,6 @@ Scope (iteration 5 of the controller coverage matrix):
 - ``GET  /api/v1/release/<id>/details``
 - ``GET  /api/v1/release/<id>/versions``
 - ``GET  /api/v1/release/<id>/images``
-- ``GET  /api/v1/release/<id>/pytest/results``
 - ``GET  /api/v1/release/activity?releaseName=``
 - ``GET  /api/v1/release/planner/data?releaseId=``
 - ``GET  /api/v1/release/planner/comment/get/test?id=``
@@ -159,7 +158,7 @@ def test_release_details_unknown_id_errors(api_client):
 
 
 # ---------------------------------------------------------------------------
-# /release/<id>/versions, /images, /pytest/results, /activity
+# /release/<id>/versions, /images, /activity
 # ---------------------------------------------------------------------------
 
 def test_release_versions_returns_list(api_client, release):
@@ -172,15 +171,6 @@ def test_release_versions_returns_list(api_client, release):
 
 def test_release_images_returns_list(api_client, release):
     resp = api_client.get(f"{API_PREFIX}/release/{release.id}/images")
-    assert resp.status_code == 200, resp.content
-    body = resp.json()
-    assert body["status"] == "ok"
-    assert isinstance(body["response"], list)
-
-
-def test_release_pytest_results_returns_list(api_client, release):
-    resp = api_client.get(
-        f"{API_PREFIX}/release/{release.id}/pytest/results")
     assert resp.status_code == 200, resp.content
     body = resp.json()
     assert body["status"] == "ok"

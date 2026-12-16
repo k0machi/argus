@@ -25,7 +25,7 @@ from argus.backend.models.result import (
     ArgusGenericResultMetadata,
     ArgusGraphView,
 )
-from argus.backend.models.pytest import PytestResultTable, PytestUserField
+from argus.backend.models.pytest import PytestResultByRun, PytestResultTable, PytestRunSummary, PytestUserField
 from argus.backend.models.web import ArgusTest, ArgusUserView
 from argus.backend.plugins.generic.model import GenericRun
 from argus.backend.plugins.sct.testrun import SCTTestRun
@@ -344,43 +344,79 @@ async def linked_github_issue(sct_run: SctRun):
         pass
 
 
+class PytestJob(NamedTuple):
+    release_id: uuid.UUID
+    test_id: uuid.UUID
+    build_id: str
+    run_id: str
+    names: list[str]
+
+
 @pytest.fixture
-async def generic_run_pytest_row(api_client, client_service, release_manager_service, group, release):
-    """Submit a generic run as build #7 of a generic test, and a pytest result that belongs to it."""
-    name = f"generic_widget_{uuid.uuid4().hex[:8]}"
-    test = await release_manager_service.create_test(name, name, name, f"http://ci.example.com/job/{name}/",
-                                                     group_id=group.id, release_id=release.id, plugin_name="generic")
-    run_id = str(uuid.uuid4())
-    resp = api_client.post("/api/v1/client/testrun/generic/submit", json={
-        "run_id": run_id,
-        "build_id": test.build_system_id,
-        "build_url": f"{test.build_system_url}7/",
-        "started_by": "widget_test_user",
-        "scylla_version": None,
-        "sub_type": "pytest",
-    })
-    assert resp.json()["status"] == "ok", resp.text
-    timestamp = _time.time()
-    inserted = await client_service.submit_pytest_result({
-        "run_id": uuid.UUID(run_id),
-        "name": f"pytest.widget_{uuid.uuid4().hex[:8]}",
-        "status": "passed",
-        "test_type": "unit",
-        "timestamp": timestamp,
-        "session_timestamp": timestamp,
-        "markers": [],
-        "user_fields": {},
-        "message": "",
-        "duration": 1.5,
-    })
+async def widget_job(api_client, client_service, release_manager_service):
+    """Factory: a release with one generic test, one run as build #7, and the given pytest results.
 
-    yield {"name": inserted["name"], "build_id": test.build_system_id, "run_id": run_id}
+    Each result is a dict of overrides on a passed result; its name gets a unique suffix.
+    Given ``job``, the run goes to that job's test instead of a new release.
+    """
+    run_ids: list[str] = []
+    names: list[str] = []
 
-    try:
-        await PytestResultTable.find(name=inserted["name"]).delete()
-    except Exception:
-        pass
-    try:
-        await (await GenericRun.get(id=uuid.UUID(run_id))).delete()
-    except DocumentNotFound:
-        pass
+    async def make(*results: dict, job: PytestJob | None = None) -> PytestJob:
+        if job:
+            test = await ArgusTest.get(id=job.test_id)
+        else:
+            name = f"pytest_widget_{uuid.uuid4().hex[:8]}"
+            release = await release_manager_service.create_release(name, name, False)
+            group = await release_manager_service.create_group(name, name, build_system_id=name,
+                                                               release_id=release.id)
+            test = await release_manager_service.create_test(name, name, name, f"http://ci.example.com/job/{name}/",
+                                                             group_id=group.id, release_id=release.id,
+                                                             plugin_name="generic")
+        run_id = str(uuid.uuid4())
+        resp = api_client.post("/api/v1/client/testrun/generic/submit", json={
+            "run_id": run_id,
+            "build_id": test.build_system_id,
+            "build_url": f"{test.build_system_url}7/",
+            "started_by": "widget_test_user",
+            "scylla_version": None,
+            "sub_type": "pytest",
+        })
+        assert resp.json()["status"] == "ok", resp.text
+        run_ids.append(run_id)
+        job_names = []
+        for overrides in results:
+            timestamp = _time.time()
+            inserted = await client_service.submit_pytest_result({
+                "run_id": uuid.UUID(run_id),
+                "status": "passed",
+                "test_type": "unit",
+                "timestamp": timestamp,
+                "session_timestamp": timestamp,
+                "markers": [],
+                "user_fields": {},
+                "message": "",
+                "duration": 1.5,
+                **overrides,
+                "name": f"{overrides.get('name', 'pytest.widget')}_{uuid.uuid4().hex[:8]}",
+            })
+            job_names.append(inserted["name"])
+        names.extend(job_names)
+        return PytestJob(release_id=test.release_id, test_id=test.id, build_id=test.build_system_id,
+                         run_id=run_id, names=job_names)
+
+    yield make
+
+    for name in names:
+        try:
+            await PytestResultTable.find(name=name).delete()
+            await PytestUserField.find(name=name).delete()
+        except Exception:
+            pass
+    for run_id in run_ids:
+        try:
+            await PytestResultByRun.find(run_id=uuid.UUID(run_id)).delete()
+            await PytestRunSummary.find(run_id=uuid.UUID(run_id)).delete()
+            await (await GenericRun.get(id=uuid.UUID(run_id))).delete()
+        except DocumentNotFound:
+            pass

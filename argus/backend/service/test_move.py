@@ -211,7 +211,7 @@ class TestMoveService:
             warnings.append(f"{len(collisions)} build numbers exist in both jobs. A link by build number "
                             "lists every run with that number.")
 
-        merge_rows = await self._merge_rows(source, target) if target else None
+        merge_rows = await self._merge_rows(source, target, runs) if target else None
         preview = MovePreview(
             mode="merge" if target else "rename",
             source=MoveTestRef(id=source.id, build_id=source.build_system_id or "", name=source.name,
@@ -308,13 +308,16 @@ class TestMoveService:
                         "Links from the moved runs to those builds stop working.")
         return MoveJenkins(action="delete", source=source_build_id, target=None)
 
-    async def _merge_rows(self, source: ArgusTest, target: ArgusTest) -> _MergeRows:
+    async def _merge_rows(self, source: ArgusTest, target: ArgusTest,
+                          runs: list[tuple[PluginInfoBase, PluginModelBase]]) -> _MergeRows:
         plans = await ArgusReleasePlan.find(release_id=source.release_id).all()
+        pytest_results = await gather_limited(
+            PytestResultTable.find(run_id=run.id).only("name", "status", "id").all() for _, run in runs)
         return _MergeRows(
             issue_links=await IssueLink.find(test_id=source.id).only("run_id", "issue_id").all(),
             comments=await ArgusTestRunComment.find(test_id=source.id).only("id", "posted_at").all(),
             events=await ArgusEvent.find(test_id=source.id).only("id").all(),
-            pytest_results=await PytestResultTable.find(test_id=source.id).only("name", "status", "id").all(),
+            pytest_results=[row for rows in pytest_results for row in rows],
             pytest_results_old=await PytestResultTableOld.find(test_id=source.id).only("name", "id").all(),
             result_tables=await ArgusGenericResultMetadata.find(test_id=source.id).all(),
             target_result_names={meta.name for meta in

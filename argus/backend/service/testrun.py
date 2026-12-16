@@ -621,12 +621,6 @@ class TestRunService:
             }
         }
 
-    async def get_pytest_release_results(self, release_id: UUID) -> list[PytestResultTable]:
-        """
-            Unbound filter function, will return all tests for a specific release
-        """
-        return await PytestResultTable.find(release_id=release_id).all()
-
     async def get_pytest_run_results(self, run_id: UUID) -> list[PytestResultTable]:
         """
             Unbound filter function, will return all tests for a specific release

@@ -160,17 +160,6 @@ async def release_version_summary(release_id: UUID, user: User = Depends(api_cur
     })
 
 
-@router.get("/release/{release_id}/pytest/results", name="api.release_pytest_results")
-async def release_pytest_results(release_id: UUID, user: User = Depends(api_current_user)):
-    service = TestRunService()
-    res = await service.get_pytest_release_results(release_id=release_id)
-
-    return APIResponse({
-        "status": "ok",
-        "response": res
-    })
-
-
 @router.get("/release/{release_id}/images", name="api.release_images")
 async def release_images(release_id: UUID, user: User = Depends(api_current_user)):
     service = ArgusService()

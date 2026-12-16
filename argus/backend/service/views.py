@@ -10,7 +10,6 @@ from coodie.exceptions import DocumentNotFound
 
 from argus.backend.error_handlers import APIException, DataValidationError
 from argus.backend.models.plan import ArgusReleasePlan
-from argus.backend.models.pytest import PytestResultTable
 from argus.backend.models.web import ArgusGroup, ArgusRelease, ArgusTest, ArgusUserView, User
 from argus.backend.plugins.loader import AVAILABLE_PLUGINS, all_plugin_models
 from argus.backend.service.run_config_params import parse_filters
@@ -252,20 +251,6 @@ class UserViewService:
             releases.extend(await ArgusGroup.find(id__in=batch).all())
 
         return releases
-
-    async def get_pytest_view_results(self, view_id: UUID) -> list[PytestResultTable]:
-        view: ArgusUserView = await ArgusUserView.get(id=view_id)
-        tests: list[ArgusTest] = []
-        for batch in chunk(view.tests):
-            tests.extend(await ArgusTest.find(id__in=batch).all())
-        tests = [test for test in tests if test.plugin_name == "generic"]
-        results = []
-        for batch in chunk(tests):
-            results.extend(
-                await PytestResultTable.find(test_id__in=[t.id for t in batch]).allow_filtering().all()
-            )
-
-        return results
 
     async def get_versions_for_view(self, view_id: UUID) -> list[str]:
         tests = await self.resolve_view_tests(view_id)

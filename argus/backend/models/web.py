@@ -13,7 +13,7 @@ from argus.backend.models.jira import JiraIssue
 from argus.backend.models.learned_feature import UserLearnedFeature
 from argus.backend.models.monitored import ArgusInvestigationQueue, ArgusMonitoredGroup, ArgusMonitoredTest
 from argus.backend.models.plan import ArgusReleasePlan
-from argus.backend.models.pytest import PytestResultTable, PytestResultTableOld, PytestUserField
+from argus.backend.models.pytest import PytestResultByRun, PytestResultTable, PytestResultTableOld, PytestRunSummary, PytestUserField
 from argus.backend.models.chat import CHAT_MODELS
 from argus.backend.models.release_summary import ReleaseSummary, mark_release_summary_stale
 from argus.backend.models.result import (
@@ -484,6 +484,8 @@ USED_MODELS: list[type[Document]] = [
     ProxyTunnelConfig,
     PytestResultTable,
     PytestResultTableOld,
+    PytestResultByRun,
+    PytestRunSummary,
     PytestUserField,
     ReleaseStatsSnapshot,
     ReleaseDistinctVersions,
