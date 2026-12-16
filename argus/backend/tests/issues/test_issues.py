@@ -22,6 +22,7 @@ from argus.backend.models.github_issue import GithubIssue, IssueLink
 from argus.backend.models.jira import JiraIssue
 from argus.backend.models.runtime_store import RuntimeStore
 from argus.backend.models.web import ArgusEvent, ArgusEventTypes, ArgusTest, User
+from argus.backend.plugins.generic.model import GenericRun
 from argus.backend.plugins.sct.testrun import SCTTestRun
 from argus.backend.service.client_service import ClientService
 from argus.backend.service.github_service import GithubService
@@ -116,6 +117,7 @@ def fake_remote_jira_issue(key: str, status: str = "To Do", summary: str = "Remo
         fields=fields,
         raw={"editmeta": {"fields": editmeta_fields}},
         update=MagicMock(name="update"),
+        add_field_value=MagicMock(name="add_field_value"),
     )
 
 
@@ -864,13 +866,15 @@ def test_issue_links_endpoint_rejects_a_value_that_is_no_issue_key(api_client):
 # ---------------------------------------------------------------------------
 
 
-def counted_jira_issue(service: IssueService, key: str, seen_again: float | None) -> SimpleNamespace:
-    remote = fake_remote_jira_issue(key, seen_again=seen_again, counter_on_screen=True)
+def counted_jira_issue(service: IssueService, key: str, seen_again: float | None,
+                       labels: list[str] | None = None) -> SimpleNamespace:
+    remote = fake_remote_jira_issue(key, seen_again=seen_again, counter_on_screen=True, labels=labels)
     service.jira.jira.issue.return_value = remote
     return remote
 
 
-async def submit_jira_link(service: IssueService, run: SCTTestRun, user: User, key: str, url_suffix: str = "") -> dict:
+async def submit_jira_link(service: IssueService, run: SCTTestRun | GenericRun, user: User, key: str,
+                           url_suffix: str = "") -> dict:
     return await service.submit(issue_url=f"{JIRA_SERVER}/browse/{key}{url_suffix}", test_id=run.test_id, run_id=run.id, user=user)
 
 
@@ -880,6 +884,18 @@ async def linked_keys(service: IssueService, run: SCTTestRun) -> list[str]:
 
 def logged(caplog: pytest.LogCaptureFixture, level: int, key: str) -> bool:
     return any(record.levelno == level and key in record.getMessage() for record in caplog.records)
+
+
+@pytest.fixture
+async def generic_run(client_service: ClientService, release_manager_service, group, release) -> GenericRun:
+    name = f"generic_issue_{unique_suffix()}"
+    test = await release_manager_service.create_test(name, name, name, f"http://example.com/job/{name}/",
+                                                     group_id=group.id, release_id=release.id, plugin_name="generic")
+    run_id = str(uuid4())
+    await client_service.submit_run("generic", {
+        "run_id": run_id, "build_id": test.build_system_id, "build_url": f"{test.build_system_url}1/",
+        "started_by": "generic_user"})
+    return await GenericRun.get(id=UUID(run_id))
 
 
 async def test_first_jira_link_raises_seen_again_counter(run: SCTTestRun, mocked_issue_service: IssueService, logged_in_user: User):
@@ -900,6 +916,51 @@ async def test_first_jira_link_sets_seen_again_counter_from_empty(run: SCTTestRu
     remote.update.assert_called_once_with(fields={SEEN_AGAIN_FIELD: 1})
 
 
+async def test_first_jira_link_for_sct_run_adds_sct_label(run: SCTTestRun, mocked_issue_service: IssueService, logged_in_user: User):
+    key = unique_jira_key()
+    remote = counted_jira_issue(mocked_issue_service, key, seen_again=3.0, labels=["regression"])
+
+    await submit_jira_link(mocked_issue_service, run, logged_in_user, key)
+
+    remote.update.assert_called_once_with(fields={SEEN_AGAIN_FIELD: 4})
+    remote.add_field_value.assert_called_once_with("labels", JiraService.SCT_LABEL)
+
+
+async def test_first_jira_link_for_non_sct_run_adds_no_label(
+        generic_run: GenericRun, mocked_issue_service: IssueService, logged_in_user: User):
+    key = unique_jira_key()
+    remote = counted_jira_issue(mocked_issue_service, key, seen_again=3.0)
+
+    await submit_jira_link(mocked_issue_service, generic_run, logged_in_user, key)
+
+    remote.update.assert_called_once_with(fields={SEEN_AGAIN_FIELD: 4})
+    remote.add_field_value.assert_not_called()
+
+
+async def test_first_jira_link_for_sct_run_keeps_present_sct_label(run: SCTTestRun, mocked_issue_service: IssueService, logged_in_user: User):
+    key = unique_jira_key()
+    remote = counted_jira_issue(mocked_issue_service, key, seen_again=3.0, labels=[JiraService.SCT_LABEL])
+
+    await submit_jira_link(mocked_issue_service, run, logged_in_user, key)
+
+    remote.update.assert_called_once_with(fields={SEEN_AGAIN_FIELD: 4})
+    remote.add_field_value.assert_not_called()
+
+
+async def test_failed_sct_label_add_keeps_the_link_and_the_counter(
+        run: SCTTestRun, mocked_issue_service: IssueService, logged_in_user: User, caplog: pytest.LogCaptureFixture):
+    key = unique_jira_key()
+    remote = counted_jira_issue(mocked_issue_service, key, seen_again=3.0)
+    remote.add_field_value.side_effect = JIRAError(status_code=400, text="Field 'labels' cannot be set.")
+
+    with caplog.at_level(logging.WARNING, logger=JIRA_LOGGER):
+        await submit_jira_link(mocked_issue_service, run, logged_in_user, key)
+
+    remote.update.assert_called_once_with(fields={SEEN_AGAIN_FIELD: 4})
+    assert await linked_keys(mocked_issue_service, run) == [key]
+    assert logged(caplog, logging.WARNING, key)
+
+
 async def test_jira_link_skips_issue_without_seen_again_counter(
         run: SCTTestRun, mocked_issue_service: IssueService, logged_in_user: User, caplog: pytest.LogCaptureFixture):
     key = unique_jira_key()
@@ -910,6 +971,7 @@ async def test_jira_link_skips_issue_without_seen_again_counter(
         await submit_jira_link(mocked_issue_service, run, logged_in_user, key)
 
     remote.update.assert_not_called()
+    remote.add_field_value.assert_not_called()
     assert await linked_keys(mocked_issue_service, run) == [key]
     assert logged(caplog, logging.INFO, key)
 
@@ -958,6 +1020,7 @@ async def test_failed_seen_again_update_keeps_the_link(
     with caplog.at_level(logging.WARNING, logger=JIRA_LOGGER):
         await submit_jira_link(mocked_issue_service, run, logged_in_user, key)
 
+    remote.add_field_value.assert_not_called()
     assert await linked_keys(mocked_issue_service, run) == [key]
     assert logged(caplog, logging.WARNING, key)
 
@@ -988,9 +1051,12 @@ async def test_deleting_last_jira_link_lowers_seen_again_counter(run: SCTTestRun
     setattr(remote.fields, SEEN_AGAIN_FIELD, 4.0)
     remote.update.reset_mock()
 
+    remote.add_field_value.reset_mock()
+
     await mocked_issue_service.delete(issue_id=submitted["id"], run_id=run.id, user=logged_in_user)
 
     remote.update.assert_called_once_with(fields={SEEN_AGAIN_FIELD: 3})
+    remote.add_field_value.assert_not_called()
 
 
 async def test_deleting_jira_link_at_zero_writes_nothing(run: SCTTestRun, mocked_issue_service: IssueService, logged_in_user: User):

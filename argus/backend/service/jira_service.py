@@ -36,6 +36,8 @@ class JiraService:
     LAST_RAN_KEY = "jira_service_last_issue_refresh"
     SEEN_AGAIN_FIELD = "customfield_11252"
     COUNTED_ISSUE_TYPE = "Bug"
+    SCT_PLUGIN_NAME = "scylla-cluster-tests"
+    SCT_LABEL = "sct"
     KEY_PATTERN = re.compile(r"[A-Z][A-Z0-9_]*-[0-9]+")
 
     plugins = AVAILABLE_PLUGINS
@@ -156,13 +158,17 @@ class JiraService:
         issue_ids = {issue.id for issue in await self.get_issues_by_key(key)}
         return any(link.issue_id in issue_ids for link in await IssueLink.find(run_id=run_id).all())
 
-    async def _adjust_seen_counter(self, key: str, delta: int) -> None:
+    async def _adjust_seen_counter(self, key: str, delta: int, label: str | None = None) -> None:
+        """Change the Seen Again Counter of a Jira bug by delta.
+
+        When the counter changes and label is given, also add label to the issue and keep its other labels.
+        """
         try:
             jira = await self._client()
             if not jira:
                 return
             remote_issue = await asyncio.to_thread(
-                jira.issue, key, fields=f"{self.SEEN_AGAIN_FIELD},issuetype", expand="editmeta")
+                jira.issue, key, fields=f"{self.SEEN_AGAIN_FIELD},issuetype,labels", expand="editmeta")
             issue_type = remote_issue.fields.issuetype.name
             if issue_type != self.COUNTED_ISSUE_TYPE:
                 LOGGER.info(
@@ -178,6 +184,12 @@ class JiraService:
             await asyncio.to_thread(remote_issue.update, fields={self.SEEN_AGAIN_FIELD: value})
         except (JIRAError, RequestException):
             LOGGER.warning("Seen Again Counter update failed for %s", key, exc_info=True)
+            return
+        if label and label not in (remote_issue.fields.labels or []):
+            try:
+                await asyncio.to_thread(remote_issue.add_field_value, "labels", label)
+            except (JIRAError, RequestException):
+                LOGGER.warning("Adding label %s failed for %s", label, key, exc_info=True)
 
     async def submit_issue(self, issue_url: str, test_id: UUID, run_id: UUID, user: User, event_id: UUID | str = None):
         test: ArgusTest = await ArgusTest.get(id=test_id)
@@ -216,7 +228,8 @@ class JiraService:
 
         await invalidate_release_snapshots(test.release_id)
         if first_link:
-            await self._adjust_seen_counter(issue.key, 1)
+            label = self.SCT_LABEL if test.plugin_name == self.SCT_PLUGIN_NAME else None
+            await self._adjust_seen_counter(issue.key, 1, label=label)
         response = {
             **issue.model_dump(),
             "summary": issue.summary,
