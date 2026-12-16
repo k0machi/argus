@@ -127,8 +127,9 @@ var grafanaScreenshotCmd = &cobra.Command{
 titled --dashboard, or else the first whose title contains it, in any case.
 The panel is the one titled --panel, or else the first in the dashboard's
 layout whose title contains it, in any case. Panels inside collapsed rows and tabs count. The other
-dashboards and panels that match are listed on stderr. The time range is
-the run's, unless --from or --to is given.`,
+dashboards and panels that match are listed on stderr. argus grafana panels
+lists the titles. The time range is the run's, unless --from or --to is
+given.`,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		cmd.SilenceUsage = true
 		ctx := cmd.Context()
@@ -171,12 +172,21 @@ the run's, unless --from or --to is given.`,
 
 var grafanaPanelsCmd = &cobra.Command{
 	Use:   "panels",
-	Short: "List the dashboard panels of a test run",
-	Long: `List the panels that argus grafana screenshot can render, in layout order:
-the dashboard, the panel title, id and type, the unit of its values and the
-expressions of its queries. The text table leaves out the queries. With
---dashboard, only the panels of the dashboard that screenshot picks for it
-are listed. Untitled panels are left out.`,
+	Short: "List the dashboards and panels of a test run",
+	Long: `List what argus grafana screenshot can render. With neither --dashboard nor
+--panel, list the dashboards with their number of panels. With --dashboard,
+list the panels of the dashboard that screenshot picks for it. With --panel,
+list only the panels whose title contains it, in any case, across every
+dashboard unless --dashboard is given. Each panel row holds the dashboard,
+the panel title, id and type, and the unit of its values, in layout order.
+--queries adds the expressions of the panel's queries to the JSON output.
+Untitled panels are left out.`,
+	Example: `  # Find the dashboards, then the latency panels of one
+  argus grafana panels --run-id <uuid>
+  argus grafana panels --run-id <uuid> --dashboard detailed --panel latency
+
+  # Find which dashboards hold a panel, with what it queries
+  argus grafana panels --run-id <uuid> --panel "tablets" --queries`,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		cmd.SilenceUsage = true
 		ctx := cmd.Context()
@@ -192,10 +202,13 @@ are listed. Untitled panels are left out.`,
 			return err
 		}
 
+		dashTitle, _ := cmd.Flags().GetString("dashboard")
+		panelText, _ := cmd.Flags().GetString("panel")
+		withQueries, _ := cmd.Flags().GetBool("queries")
 		client := grafana.NewClient("http://localhost:" + port)
 		var dashes []grafana.Dashboard
-		if title, _ := cmd.Flags().GetString("dashboard"); title != "" {
-			dash, others, err := client.FindDashboard(ctx, title)
+		if dashTitle != "" {
+			dash, others, err := client.FindDashboard(ctx, dashTitle)
 			if err != nil {
 				return err
 			}
@@ -207,21 +220,40 @@ are listed. Untitled panels are left out.`,
 			return err
 		}
 
-		var rows []models.GrafanaPanel
+		if dashTitle == "" && panelText == "" {
+			rows := make([]models.GrafanaDashboard, 0, len(dashes))
+			for _, d := range dashes {
+				n := 0
+				for _, p := range d.Panels {
+					if p.Title != "" {
+						n++
+					}
+				}
+				rows = append(rows, models.GrafanaDashboard{Dashboard: d.Title, Panels: n})
+			}
+			return OutputterFrom(ctx).Write(models.NewTabularSlice(rows))
+		}
+
+		want := strings.ToLower(panelText)
+		rows := []models.GrafanaPanel{}
 		for _, d := range dashes {
 			for _, p := range d.Panels {
-				if p.Title == "" {
+				if p.Title == "" || !strings.Contains(strings.ToLower(p.Title), want) {
 					continue
 				}
-				queries := p.Queries
-				if queries == nil {
-					queries = []string{}
+				row := models.GrafanaPanel{Dashboard: d.Title, Panel: p.Title, PanelID: p.ID, Type: p.Type, Unit: p.Unit}
+				if withQueries {
+					row.Queries = p.Queries
 				}
-				rows = append(rows, models.GrafanaPanel{
-					Dashboard: d.Title, Panel: p.Title, PanelID: p.ID,
-					Type: p.Type, Unit: p.Unit, Queries: queries,
-				})
+				rows = append(rows, row)
 			}
+		}
+		if len(rows) == 0 {
+			where := "any dashboard"
+			if dashTitle != "" {
+				where = fmt.Sprintf("dashboard %q", dashes[0].Title)
+			}
+			return fmt.Errorf("no panel title in %s contains %q", where, panelText)
 		}
 		return OutputterFrom(ctx).Write(models.NewTabularSlice(rows))
 	},
@@ -728,7 +760,9 @@ func addGrafanaScreenshotFlags(c *cobra.Command) {
 
 func addGrafanaPanelsFlags(c *cobra.Command) {
 	addRunRefFlags(c, true)
-	c.Flags().String("dashboard", "", "Text in the dashboard title, any case (default: every dashboard)")
+	c.Flags().String("dashboard", "", "Text in the dashboard title, any case: list the panels of the dashboard screenshot picks")
+	c.Flags().String("panel", "", "Text in the panel title, any case: list only the panels that contain it")
+	c.Flags().Bool("queries", false, "Add the expressions of each panel's queries to the JSON output")
 }
 
 func addGrafanaGraphFlags(c *cobra.Command) {

@@ -383,19 +383,14 @@ func TestGrafanaScreenshot_WritesThePanelOverTheRun(t *testing.T) {
 	assert.Equal(t, "2026-05-28T13:00:00Z", img.From)
 }
 
-func TestGrafanaPanels_ListsThePanelsOfEveryDashboard(t *testing.T) {
+func TestGrafanaPanels_ListsTheDashboardsWithoutAFilter(t *testing.T) {
 	ctx, _, _ := promCmdEnvWith(t, map[string]string{grafanaTestStack: grafanaStack(t)})
 	newFakeGrafana(t)
 
 	out, _, err := runGrafanaCmd(t, ctx, grafanaPanelsCmd, addGrafanaPanelsFlags, "--run-id", promTestRunID)
 
 	require.NoError(t, err)
-	assert.JSONEq(t, `[
-		{"dashboard": "Detailed", "panel": "Load", "panel_id": 1, "type": "timeseries", "unit": "percent",
-			"queries": ["scylla_reactor_utilization"]},
-		{"dashboard": "Detailed", "panel": "Load per shard", "panel_id": 2, "type": "Panel", "unit": "", "queries": []},
-		{"dashboard": "Detailed IO", "panel": "Disk writes", "panel_id": 4, "type": "Panel", "unit": "", "queries": []}
-	]`, out)
+	assert.JSONEq(t, `[{"dashboard": "Detailed", "panels": 2}, {"dashboard": "Detailed IO", "panels": 1}]`, out)
 }
 
 func TestGrafanaPanels_ListsThePanelsOfTheDashboardScreenshotPicks(t *testing.T) {
@@ -406,15 +401,36 @@ func TestGrafanaPanels_ListsThePanelsOfTheDashboardScreenshotPicks(t *testing.T)
 		"--run-id", promTestRunID, "--dashboard", "DETAILED")
 
 	require.NoError(t, err)
-	var panels []struct {
-		Dashboard string `json:"dashboard"`
-		PanelID   int    `json:"panel_id"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(out), &panels))
-	require.Len(t, panels, 2)
-	assert.Equal(t, "Detailed", panels[0].Dashboard)
-	assert.Equal(t, 2, panels[1].PanelID)
+	assert.JSONEq(t, `[
+		{"dashboard": "Detailed", "panel": "Load", "panel_id": 1, "type": "timeseries", "unit": "percent"},
+		{"dashboard": "Detailed", "panel": "Load per shard", "panel_id": 2, "type": "Panel", "unit": ""}
+	]`, out)
 	assert.Contains(t, stderr, "also matches dashboard: Detailed IO")
+}
+
+func TestGrafanaPanels_FiltersThePanelsOfEveryDashboardWithTheirQueries(t *testing.T) {
+	ctx, _, _ := promCmdEnvWith(t, map[string]string{grafanaTestStack: grafanaStack(t)})
+	newFakeGrafana(t)
+
+	out, _, err := runGrafanaCmd(t, ctx, grafanaPanelsCmd, addGrafanaPanelsFlags,
+		"--run-id", promTestRunID, "--panel", "LOAD", "--queries")
+
+	require.NoError(t, err)
+	assert.JSONEq(t, `[
+		{"dashboard": "Detailed", "panel": "Load", "panel_id": 1, "type": "timeseries", "unit": "percent",
+			"queries": ["scylla_reactor_utilization"]},
+		{"dashboard": "Detailed", "panel": "Load per shard", "panel_id": 2, "type": "Panel", "unit": ""}
+	]`, out)
+}
+
+func TestGrafanaPanels_NamesAPanelFilterThatMatchesNothing(t *testing.T) {
+	ctx, _, _ := promCmdEnvWith(t, map[string]string{grafanaTestStack: grafanaStack(t)})
+	newFakeGrafana(t)
+
+	_, _, err := runGrafanaCmd(t, ctx, grafanaPanelsCmd, addGrafanaPanelsFlags,
+		"--run-id", promTestRunID, "--dashboard", "detailed io", "--panel", "load")
+
+	require.EqualError(t, err, `no panel title in dashboard "Detailed IO" contains "load"`)
 }
 
 func TestGrafanaScreenshot_NamesTheFileAfterTheRequest(t *testing.T) {

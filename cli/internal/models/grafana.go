@@ -17,15 +17,22 @@ type GrafanaImage struct {
 	To        string `json:"to"`
 }
 
+// GrafanaDashboard describes a dashboard of a run and its number of titled
+// panels.
+type GrafanaDashboard struct {
+	Dashboard string `json:"dashboard"`
+	Panels    int    `json:"panels"`
+}
+
 // GrafanaPanel describes a dashboard panel that argus grafana screenshot can
-// render. Queries holds the expressions of its queries.
+// render. Queries holds the expressions of its queries, when asked for.
 type GrafanaPanel struct {
 	Dashboard string   `json:"dashboard"`
 	Panel     string   `json:"panel"`
 	PanelID   int      `json:"panel_id"`
 	Type      string   `json:"type"`
 	Unit      string   `json:"unit"`
-	Queries   []string `json:"queries"`
+	Queries   []string `json:"queries,omitempty"`
 }
 
 // Window returns the time range of the run. A run that has not ended, whose

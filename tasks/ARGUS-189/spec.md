@@ -144,7 +144,8 @@ path> --build-number <n>`.
 ```text
 argus grafana start      <run>                       # prints: Grafana running at http://localhost:<port>
 argus grafana stop       <run> | --all               # removes Grafana, renderer, network; Prometheus stays
-argus grafana panels     <run> [--dashboard <title>]   # the panels screenshot can name
+argus grafana panels     <run> [--dashboard <title>] [--panel <text>] [--queries]
+                                                     # the dashboards, or the panels screenshot can name
 argus grafana screenshot <run> --dashboard <title> --panel <title>
                          [--from <t>] [--to <t>] [--width 1600] [--height 600]
                          [--var <name>=<value>]... [-o <file.png>]
@@ -174,18 +175,27 @@ type GrafanaImage struct {
 }
 ```
 
-`panels` lists the titled panels of every dashboard, in search and layout
-order, or of the one dashboard that `--dashboard` picks as `screenshot` does,
-as a table in text mode without the queries:
+`panels` with neither `--dashboard` nor `--panel` lists the dashboards, in
+search order, with their number of titled panels. Otherwise it lists titled
+panels in search and layout order: of the one dashboard that `--dashboard`
+picks as `screenshot` does, or of every dashboard, and with `--panel` only
+those whose title contains it in any case. A `--panel` that keeps nothing is
+an error naming the text and the dashboard. `queries` is filled only with
+`--queries`; the text table never shows it.
 
 ```go
+type GrafanaDashboard struct {
+	Dashboard string `json:"dashboard"`
+	Panels    int    `json:"panels"` // titled panels
+}
+
 type GrafanaPanel struct {
 	Dashboard string   `json:"dashboard"`
 	Panel     string   `json:"panel"`
 	PanelID   int      `json:"panel_id"`
 	Type      string   `json:"type"`    // the visualization, e.g. timeseries or stat
 	Unit      string   `json:"unit"`    // the default field unit, empty when unset
-	Queries   []string `json:"queries"` // the expressions of the shown queries
+	Queries   []string `json:"queries,omitempty"` // with --queries: the expressions of the shown queries
 }
 ```
 
@@ -287,6 +297,7 @@ type RenderRequest struct {
 - A per-run `flock` serializes the starts of one run, instead of failing on the existing run directory, so parallel `graph` and `screenshot` calls on a cold run all succeed and a dead start's leftovers clear themselves. (review)
 - An exact dashboard or panel title beats a substring match, so a short title such as `spresso` or `Write Latencies` stays reachable when longer titles contain it. (review)
 - `grafana panels` lists the panels with their ids, units and queries, so an agent picks `--panel` from the list instead of learning titles from errors. (review)
+- `grafana panels` narrows before it lists: alone it lists only the dashboards, `--panel` filters by title, and the queries come only with `--queries`, because every panel of a run with its queries is about 490 KB, too much for an agent's context. (review)
 - The default file name hashes the request, so screenshots of one panel over different ranges or variables never overwrite each other. (review)
 - Grafana and the renderer are pinned, not `latest`, because reading panels depends on the v2 dashboard API and the panel ids it gives. (review)
 - A dashboard's own Prometheus datasource uid gets an alias datasource instead of a rewrite of the dashboard, so the provisioned dashboards stay as the run shipped them. (review)
