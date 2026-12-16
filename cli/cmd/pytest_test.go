@@ -60,11 +60,23 @@ func TestPytestStatusFilter_RejectsUnknownValues(t *testing.T) {
 // stub received.
 func runPytestCommand(t *testing.T, cmd *cobra.Command, payload string, flags map[string]string) (string, []*url.URL) {
 	t.Helper()
+	out, received, err := runPytestCommandRouted(t, cmd, func(*url.URL) string { return payload }, flags)
+	require.NoError(t, err)
+	return out, received
+}
+
+// runPytestCommandRouted executes cmd with flags against a stub API that
+// answers each request with the payload respond returns for its URL. It
+// returns the JSON output, the URLs the stub received and the error of RunE.
+func runPytestCommandRouted(t *testing.T, cmd *cobra.Command, respond func(*url.URL) string,
+	flags map[string]string,
+) (string, []*url.URL, error) {
+	t.Helper()
 	var received []*url.URL
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		received = append(received, r.URL)
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"status": "ok", "response": ` + payload + `}`))
+		_, _ = w.Write([]byte(`{"status": "ok", "response": ` + respond(r.URL) + `}`))
 	}))
 	t.Cleanup(srv.Close)
 	client, err := api.New(srv.URL, api.WithHTTPClient(srv.Client()))
@@ -80,8 +92,8 @@ func runPytestCommand(t *testing.T, cmd *cobra.Command, payload string, flags ma
 	}
 	t.Cleanup(func() { resetFlags(cmd) })
 
-	require.NoError(t, cmd.RunE(cmd, nil))
-	return buf.String(), received
+	err = cmd.RunE(cmd, nil)
+	return buf.String(), received, err
 }
 
 // resetFlags restores every flag of cmd to its default and marks it unset.
@@ -98,18 +110,66 @@ func resetFlags(cmd *cobra.Command) {
 
 const pytestFilterPayload = `{"total": 0, "hits": [], "barChart": {}, "pieChart": {}}`
 
+const stubScopeID = "0f8f2f4e-5f7e-4d2a-9d64-2b9c2b1d6a10"
+
 func TestPytestResultsCmd_SendsTheDefaultStatuses(t *testing.T) {
-	_, received := runPytestCommand(t, pytestResultsCmd, pytestFilterPayload, nil)
+	_, received := runPytestCommand(t, pytestResultsCmd, pytestFilterPayload, map[string]string{"test-id": stubScopeID})
 
 	require.Len(t, received, 1)
 	assert.Equal(t, services.DefaultPytestStatuses(), received[0].Query()["status[]"])
 }
 
 func TestPytestResultsCmd_EmptyStatusSendsNoStatusFilter(t *testing.T) {
-	_, received := runPytestCommand(t, pytestResultsCmd, pytestFilterPayload, map[string]string{"status": ""})
+	_, received := runPytestCommand(t, pytestResultsCmd, pytestFilterPayload,
+		map[string]string{"test-id": stubScopeID, "status": ""})
 
 	require.Len(t, received, 1)
 	assert.False(t, received[0].Query().Has("status[]"))
+}
+
+func TestPytestResultsCmd_TestIDReadsTheTestScope(t *testing.T) {
+	_, received := runPytestCommand(t, pytestResultsCmd, pytestFilterPayload, map[string]string{"test-id": stubScopeID})
+
+	require.Len(t, received, 1)
+	assert.Equal(t, "/api/v1/views/widgets/pytest/test/"+stubScopeID+"/results", received[0].Path)
+}
+
+func TestPytestResultsCmd_ViewUUIDReadsTheViewScope(t *testing.T) {
+	_, received := runPytestCommand(t, pytestResultsCmd, pytestFilterPayload, map[string]string{"view": stubScopeID})
+
+	require.Len(t, received, 1)
+	assert.Equal(t, "/api/v1/views/widgets/pytest/view/"+stubScopeID+"/results", received[0].Path)
+}
+
+func TestPytestResultsCmd_ReleaseNameReadsTheReleaseScope(t *testing.T) {
+	respond := func(u *url.URL) string {
+		if u.Path == api.Releases {
+			return `[{"id": "` + stubScopeID + `", "name": "scylla-2026.1"}]`
+		}
+		return pytestFilterPayload
+	}
+
+	_, received, err := runPytestCommandRouted(t, pytestResultsCmd, respond, map[string]string{"release": "scylla-2026.1"})
+
+	require.NoError(t, err)
+	require.Len(t, received, 2)
+	assert.Equal(t, "/api/v1/views/widgets/pytest/release/"+stubScopeID+"/results", received[1].Path)
+}
+
+func TestPytestResultsCmd_RequiresExactlyOneScope(t *testing.T) {
+	for name, flags := range map[string]map[string]string{
+		"none": {},
+		"two":  {"test-id": stubScopeID, "view": stubScopeID},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, received, err := runPytestCommandRouted(t, pytestResultsCmd,
+				func(*url.URL) string { return pytestFilterPayload }, flags)
+
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "--release, --view or --test-id")
+			assert.Empty(t, received)
+		})
+	}
 }
 
 const runPytestResultsPayload = `[

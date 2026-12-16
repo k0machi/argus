@@ -30,14 +30,15 @@ var pytestCmd = &cobra.Command{
 
 var pytestResultsCmd = &cobra.Command{
 	Use:   "results",
-	Short: "Query filtered pytest results",
-	Long: `Fetch pytest results with optional filtering by test name, status,
-time range, markers, user-defined fields, and free-text search.
+	Short: "Query filtered pytest results of a release, a view or a test",
+	Long: `Fetch the pytest results of one scope, with optional filtering by test
+name, status, time range, markers, user-defined fields, and free-text search.
 
-All flags are optional. Without any flags the endpoint returns the most
-recent 500 failed results across all tests: the statuses the DTest tab shows
-by default. --status picks other statuses, and --status "" returns every
-status.`,
+Exactly one of --release, --view or --test-id is required. The results come
+from the runs of that scope that started in the time window: the last 30
+days unless --after says otherwise. Without filters the command returns the
+most recent 500 failed results: the statuses the DTest tab shows by default.
+--status picks other statuses, and --status "" returns every status.`,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		cmd.SilenceUsage = true
 		ctx := cmd.Context()
@@ -45,6 +46,11 @@ status.`,
 		out := OutputterFrom(ctx)
 		c := CacheFrom(ctx)
 		log := logging.For(LoggerFrom(ctx), "pytest-results")
+
+		route, err := pytestScopeRoute(cmd)
+		if err != nil {
+			return err
+		}
 
 		// Read flags.
 		test, _ := cmd.Flags().GetString("test")
@@ -87,16 +93,14 @@ status.`,
 			params.Add("markers[]", m)
 		}
 
-		qs := params.Encode()
-		route := api.PytestFilterResults
-		if qs != "" {
+		if qs := params.Encode(); qs != "" {
 			route += "?" + qs
 		}
 
 		log.Debug().Str("route", route).Msg("fetching filtered pytest results")
 
 		// Check cache.
-		cacheKey := cache.PytestFilterKey(qs)
+		cacheKey := cache.PytestFilterKey(route)
 		if cached, _, err := cache.Get[models.PytestFilterResponse](c, cacheKey); isCacheable(err) {
 			log.Debug().Msg("pytest filter results served from cache")
 			return out.Write(cached)
@@ -121,6 +125,43 @@ status.`,
 		log.Info().Int("total", result.Total).Int("hits", len(result.Hits)).Msg("pytest filter results fetched successfully")
 		return out.Write(result)
 	},
+}
+
+// pytestScopeRoute returns the results route of the one scope that --release,
+// --view or --test-id names, resolving a release or view name to its UUID.
+func pytestScopeRoute(cmd *cobra.Command) (string, error) {
+	release, _ := cmd.Flags().GetString("release")
+	view, _ := cmd.Flags().GetString("view")
+	testID, _ := cmd.Flags().GetString("test-id")
+	given := 0
+	for _, ref := range []string{release, view, testID} {
+		if ref != "" {
+			given++
+		}
+	}
+	if given != 1 {
+		return "", fmt.Errorf("give exactly one of --release, --view or --test-id")
+	}
+
+	ctx := cmd.Context()
+	client := APIClientFrom(ctx)
+	c := CacheFrom(ctx)
+	switch {
+	case release != "":
+		id, err := services.NewPlannerService(client, c).ResolveReleaseID(ctx, release)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf(api.PytestReleaseResults, url.PathEscape(id)), nil
+	case view != "":
+		id, err := services.NewViewService(client, c).ResolveViewID(ctx, view)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf(api.PytestViewResults, url.PathEscape(id)), nil
+	default:
+		return fmt.Sprintf(api.PytestTestResults, url.PathEscape(testID)), nil
+	}
 }
 
 // addPytestStatusFlag registers the --status filter that pytestStatusFilter
@@ -160,6 +201,9 @@ func filterPytestResults(results []models.PytestResult, statuses []string) []mod
 }
 
 func init() {
+	pytestResultsCmd.Flags().StringP("release", "r", "", "Results of the tests of this release (by name)")
+	pytestResultsCmd.Flags().StringP("view", "i", "", "Results of the tests of this view (UUID or name)")
+	pytestResultsCmd.Flags().String("test-id", "", "Results of this test (UUID)")
 	pytestResultsCmd.Flags().String("test", "", "Filter test names by substring")
 	pytestResultsCmd.Flags().Int("limit", 500, "Maximum number of results to return")
 	pytestResultsCmd.Flags().Int64("before", 0, "Only results before this Unix timestamp")

@@ -95,6 +95,11 @@ func (s *ViewService) GetView(ctx context.Context, ref string) (models.View, err
 	return api.DoJSON[models.View](s.client, req)
 }
 
+// ResolveViewID resolves a view reference, a UUID or a view name, to its UUID.
+func (s *ViewService) ResolveViewID(ctx context.Context, ref string) (string, error) {
+	return s.resolveViewRef(ctx, ref)
+}
+
 // getResolvedView fetches the resolve-for-edit payload for a view UUID (items
 // decorated with build_system_id / name), used to reverse-map membership.
 func (s *ViewService) getResolvedView(ctx context.Context, viewID string) (models.ResolvedView, error) {

@@ -44,8 +44,11 @@ const (
 	IssueLinks              = "/api/v1/issues/%s/links" // GET  – the issue and the runs linked to it (issue key)
 
 	// Pytest result routes
-	TestRunPytestResults = "/api/v1/run/%s/pytest/results"        // GET  – pytest results for a run (run_id)
-	PytestFilterResults  = "/api/v1/views/widgets/pytest/results" // GET  – filtered pytest results (query params: test, limit, before, after, status[], query, filters[], markers[])
+	TestRunPytestResults = "/api/v1/run/%s/pytest/results" // GET  – pytest results for a run (run_id)
+	// Filtered pytest results of a scope (query params: test, limit, before, after, status[], query, filters[], markers[])
+	PytestReleaseResults = "/api/v1/views/widgets/pytest/release/%s/results" // GET  – of a release (release_id)
+	PytestViewResults    = "/api/v1/views/widgets/pytest/view/%s/results"    // GET  – of a view (view_id)
+	PytestTestResults    = "/api/v1/views/widgets/pytest/test/%s/results"    // GET  – of a test (test_id)
 
 	// Generic result routes (results_api router, mounted at /api/v1/results)
 	ReleaseResultTables = "/api/v1/results/release-tables/%s" // GET  – generic result table names of a release (release name or id)

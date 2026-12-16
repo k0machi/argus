@@ -187,12 +187,12 @@ func NemesesFilteredKey(runID, before, after string) string {
 }
 
 // PytestFilterKey returns the cache key for a filtered pytest results query.
-// The queryString is hashed to produce a fixed-length directory name that
-// uniquely identifies the parameter combination.
+// The route, with its scope and query string, is hashed to produce a
+// fixed-length directory name that uniquely identifies the query.
 //
 // On disk: cache/pytest-filter/{hash}/
-func PytestFilterKey(queryString string) string {
-	h := sha256.Sum256([]byte(queryString))
+func PytestFilterKey(route string) string {
+	h := sha256.Sum256([]byte(route))
 	return path.Join("pytest-filter", fmt.Sprintf("%x", h[:8]))
 }
 

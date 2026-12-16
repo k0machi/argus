@@ -16,7 +16,7 @@ the full flags.
 | Issues linked to a run, test or release | `argus issue list --run-id <id>` (or `--test-id`, `--release-id`, `--event-id`) |
 | Runs linked to an issue | `argus issue runs <issue-key>` (e.g. `SCT-1234`) |
 | Generic results across a release | `argus results tables <release>`; `argus results query <release> --table <substring>` |
-| Pytest results across tests | `argus pytest results [--test S] [--status S] [--query RE]` |
+| Pytest results of a release, view or test | `argus pytest results (--release R \| --view V \| --test-id T) [--test S] [--status S] [--query RE]` |
 | Find a test, group or release | `argus search <query> [--release <name>]` |
 | A release's tests by group | `argus planner overview` |
 | Release plans | `argus planner list`, `argus planner get` |
