@@ -53,7 +53,8 @@ at a time.
 One embedding table per severity keeps a similarity search within its class.
 Both carry a cosine vector index for the similar-events search across runs.
 
-`sct_event` and the embedding tables live in the `argus_tablets` keyspace.
+`sct_event` and the embedding tables live in the tablets keyspace:
+`argus_tablets`, or the keyspace `SCYLLA_TABLETS_KEYSPACE_NAME` names.
 `sct_event` carries a full-text index on `message`,
 `sct_event_message_fts_idx`, created by `sync-models`. The "Search by content"
 button of an event searches it through `POST /api/v1/client/sct/events/search`

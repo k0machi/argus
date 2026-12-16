@@ -6,6 +6,8 @@ from pydantic import Field
 from coodie import ClusteringKey, Frozen, PrimaryKey, Static, Vector, VectorIndex
 from coodie.aio import Document
 
+from argus.backend.models.keyspaces import TABLETS_KEYSPACE
+
 
 class ErrorEventEmbeddings(Document):
     run_id: Annotated[UUID, PrimaryKey()]
@@ -40,7 +42,7 @@ class SCTErrorEventEmbedding(Document):
 
     class Settings:
         name = "sct_error_event_embedding"
-        keyspace = "argus_tablets"
+        keyspace = TABLETS_KEYSPACE
 
 
 class SCTCriticalEventEmbedding(Document):
@@ -52,4 +54,4 @@ class SCTCriticalEventEmbedding(Document):
 
     class Settings:
         name = "sct_critical_event_embedding"
-        keyspace = "argus_tablets"
+        keyspace = TABLETS_KEYSPACE

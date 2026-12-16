@@ -6,6 +6,7 @@ Run from the repository root:
     uv run python -m argus.backend.cli refresh-issues
     uv run python -m argus.backend.cli scan-jenkins
     uv run python -m argus.backend.cli process-event-queue
+    uv run python -m argus.backend.cli snapshot-prod --release scylla-2026.2
 """
 import asyncio
 import logging
@@ -14,11 +15,13 @@ from datetime import timedelta
 import click
 
 from argus.backend.db import ScyllaCluster
+from argus.backend.models.keyspaces import TABLETS_KEYSPACE
 from argus.backend.plugins.loader import all_plugin_models, all_plugin_types
 from argus.backend.plugins.sct.events.processor import get_event_processor
 from argus.backend.service.build_system_monitor import JenkinsMonitor
 from argus.backend.service.github_service import GithubService
 from argus.backend.service.jira_service import JiraService
+from argus.backend.service.staging_snapshot import KeyspacePair, SnapshotError, SnapshotReport, snapshot_releases
 from argus.backend.util.config import Config
 from argus.backend.util.console import StatusLine
 from argus.backend.util.logsetup import route_logging_to_status_line, setup_application_logging
@@ -98,6 +101,46 @@ def scan_jenkins_command():
 def process_event_queue_command(min_age: int):
     processed = asyncio.run(get_event_processor().sweep(timedelta(seconds=min_age)))
     click.echo(f"Processed {processed} queued events.")
+
+
+def format_snapshot_status(report: SnapshotReport) -> str:
+    return f"units {report.units}  rows {sum(report.rows.values())}  failed {len(report.failed)}"
+
+
+@cli.command("snapshot-prod")
+@click.option("--release", "releases", multiple=True, required=True,
+              help="Release name to copy with all its runs, e.g. scylla-2026.2. Repeat for more.")
+@click.option("--source-keyspace", default="argus", show_default=True, help="Production main keyspace.")
+@click.option("--source-tablets-keyspace", default=TABLETS_KEYSPACE, show_default=True,
+              help="Production tablets keyspace.")
+@click.option("--concurrency", default=64, show_default=True, type=click.IntRange(min=1),
+              help="Requests in flight against the cluster, reads and writes together.")
+def snapshot_prod_command(releases: tuple[str, ...], source_keyspace: str, source_tablets_keyspace: str,
+                          concurrency: int):
+    """Copy the production catalog and the named releases into this config's keyspaces."""
+    cluster = ScyllaCluster.get()
+    destination = KeyspacePair(main=cluster.config["SCYLLA_KEYSPACE_NAME"], tablets=cluster.tablets_keyspace)
+    status = StatusLine()
+    if status.enabled:
+        route_logging_to_status_line(status, level=logging.WARNING)
+    try:
+        report = asyncio.run(snapshot_releases(
+            releases, source=KeyspacePair(main=source_keyspace, tablets=source_tablets_keyspace),
+            destination=destination, concurrency=concurrency,
+            on_progress=lambda progress: status.set(format_snapshot_status(progress))))
+    except SnapshotError as exc:
+        status.finish()
+        click.echo(str(exc), err=True)
+        raise SystemExit(1) from exc
+    status.finish()
+    for table, rows in sorted(report.rows.items()):
+        click.echo(f"{table:40} {rows:>10}")
+    for table, reason in sorted(report.skipped.items()):
+        click.echo(f"skipped {table}: {reason}")
+    for failure in report.failed:
+        click.echo(f"failed {failure}", err=True)
+    if report.failed:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

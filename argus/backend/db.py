@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from functools import cached_property
 import logging
 from typing import Optional
@@ -15,9 +15,24 @@ from argus.backend.util.config import Config
 
 from cassandra.cluster import UserTypeDoesNotExist
 
+from argus.backend.models.keyspaces import TABLETS_KEYSPACE
 from argus.backend.models.web import USED_MODELS, USED_TYPES
 
 LOGGER = logging.getLogger(__name__)
+
+
+def all_documents(base: type[Document] = Document) -> Iterator[type[Document]]:
+    for subclass in base.__subclasses__():
+        yield subclass
+        yield from all_documents(subclass)
+
+
+def map_tablets_keyspace(models: Iterable[type[Document]], keyspace: str) -> None:
+    """Move every model whose Settings name the tablets keyspace into ``keyspace``."""
+    for model in models:
+        settings = getattr(model, "Settings", None)
+        if getattr(settings, "keyspace", None) == TABLETS_KEYSPACE:
+            settings.keyspace = keyspace
 
 
 def await_all_pages(driver_future) -> asyncio.Future:
@@ -101,6 +116,8 @@ class ScyllaCluster:
             default_keyspace=self.config["SCYLLA_KEYSPACE_NAME"])
         register_driver("default", self.coodie_driver, default=True)
         self.register_coodie_udts()
+        self.tablets_keyspace = config.get("SCYLLA_TABLETS_KEYSPACE_NAME", TABLETS_KEYSPACE)
+        map_tablets_keyspace(all_documents(), self.tablets_keyspace)
 
     def register_coodie_udts(self):
         """Map coodie UserType classes to their CQL types so the driver
