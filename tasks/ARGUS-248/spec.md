@@ -48,13 +48,13 @@ coodie reads `Settings.keyspace` on each call. Staging sets both
 
 | Scope | Selected by | Tables |
 |---|---|---|
-| catalog | whole table | `user`, `user_oauth_token_v2`, `team`, `web_file_storage`, `argus_release_v2`, `argus_group_v2`, `argus_test_v2`, `argus_user_view`, `widget_highlights`, `widget_comment`, `argus_release_plan`, `argus_monitored_test_v1`, `argus_monitored_group_v1`, `github_issue`, `jira_issue`, `sshtunnel_key`, `proxy_tunnel_config`, `sct_nemesis_description`, `runtime_store`, `user_learned_feature_v1`, `argus_notification`, `run_config_param_name_v1`, the `chat_*` tables |
+| catalog | whole table | `user`, `user_oauth_token_v2`, `team`, `web_file_storage`, `argus_release_v2`, `argus_group_v2`, `argus_test_v2`, `argus_user_view`, `widget_highlights`, `widget_comment`, `argus_release_plan`, `argus_monitored_test_v1`, `argus_monitored_group_v1`, `github_issue`, `jira_issue`, `sshtunnel_key`, `proxy_tunnel_config`, `sct_nemesis_description`, `runtime_store`, `user_learned_feature_v1`, `argus_notification`, `run_config_param_name_v1`, the `chat_*` tables but `chat_presence_v1` |
 | release | `release_id` (partition or index); `release` for the planner comments | `argus_release_stats_snapshot`, `release_distinct_versions`, `release_distinct_images`, `release_summary_v1`, `run_cost_release_span_v1`, `argus_planner_comment_v2`, `argus_event`, `argus_test_run_comment`, `issue_link` |
 | runs | `release_id` index, plus the `build_id` partition of each release test's `build_system_id` | the run table of every plugin: `sct_test_run`, `generic_run`, `driver_test_run`, `sirenada_run` |
 | test | `test_id` of each release test; `(test_id, name)` from the metadata rows | `generic_result_metadata_v1`, `generic_result_data_v1`, `generic_result_best_v2`, `graph_view_v1` |
 | run | `run_id` of each copied run | `sct_nemesis_v2`, `sct_resource`, `sct_package`, `stress_command`, `run_configuration`, `run_config_param_by_run_v1`, `run_cost_v1`, `error_event_embeddings`, `critical_event_embeddings`, `sct_error_event_embedding`, `sct_critical_event_embedding`, `sctjunit_reports` (its `test_id` holds the run id), `sct_event` (one partition per severity) |
 | derived | rebuilt from copied rows | `run_config_param` and `run_config_param_value_index_v1` from `run_config_param_by_run_v1`; `run_cost_by_month_v1` by `(month, release_id)` for the months of the copied runs |
-| skip | — | `pytest_v2`, `pytest_result_table`, `pytest_user_field`, `sct_unprocessed_events`, `argus_investigation_queue_v1` |
+| skip | — | `pytest_v2`, `pytest_result_table`, `pytest_user_field`, `sct_unprocessed_events`, `argus_investigation_queue_v1`, `chat_presence_v1` |
 
 The release, runs, test and run scopes follow the graph that
 `ReleaseCleanupService` deletes, in the same shape.
@@ -82,7 +82,10 @@ In stage 2 a unit chains what depends on its rows:
   `run_config_param_value_index_v1` rows;
 - the result metadata copy starts the `(test_id, name)` result partitions.
 
-Each table copies the columns both sides have. A table is read from the
+Each table copies the columns both sides have. Each row keeps the TTL it
+has left: the read selects `TTL()` of a scalar regular column, and the
+write adds `USING TTL`. An SSH tunnel key or an API token that expires in
+production therefore expires in staging at the same moment. A table is read from the
 source keyspace its model maps to: the main source keyspace, or the tablets
 one. When the table isn't there, the other source keyspace is tried. That
 covers production before and after the ARGUS-50 move of `sct_event`.
@@ -95,6 +98,8 @@ covers production before and after the ARGUS-50 move of `sct_event`.
 | A column is missing on one side | Copy the shared columns |
 | A partition holds only static columns | Write its partition key and static columns with `INSERT ... VALUES (fromJson(?), ...)`, since `INSERT JSON` demands the clustering key |
 | A unit's request fails | Log the table and key, count it, go on; exit non-zero at the end |
+| The read of a release's tests fails | Count it as a failed unit; the runs found only by `build_id` wait for a re-run |
+| The release lookup fails | Exit before copying, with the error |
 | The command stops halfway | The rows written stay; a re-run completes them |
 
 ## Contracts
@@ -190,4 +195,6 @@ The command passes the configured keyspaces as `destination`.
 - The command is a subcommand of the Python maintenance CLI `argus.backend.cli`. (spec)
 - `sct_unprocessed_events` and `argus_investigation_queue_v1` are skipped. They are production work queues that staging would process again. (spec)
 - Catalog tables copy whole, so views, plans and issues keep every reference they hold. (spec)
+- Copied rows keep their remaining TTL. `sshtunnel_key` and API tokens in `user_oauth_token_v2` rely on it to expire. (review)
+- `chat_presence_v1` is skipped. It holds 30-second presence rows. (review)
 - `snapshot_releases` takes the destination keyspaces as an argument, so a test copies into a keyspace of its own while the app stays bound to the source. (build)
