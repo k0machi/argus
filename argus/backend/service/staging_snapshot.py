@@ -13,7 +13,7 @@ from uuid import UUID
 
 from cassandra import DriverException
 from cassandra.cluster import NoHostAvailable
-from cassandra.metadata import protect_name
+from cassandra.metadata import TableMetadata, protect_name
 from coodie.aio import execute_raw
 from coodie.exceptions import CoodieError
 
@@ -25,6 +25,7 @@ from argus.backend.service.cost_rollup_service import CostRollupService
 LOGGER = logging.getLogger(__name__)
 
 COPY_ERRORS = (DriverException, NoHostAvailable, CoodieError)
+TTL_KEY = "snapshot_ttl"
 
 
 class Scope(StrEnum):
@@ -68,7 +69,6 @@ TABLE_SCOPES: dict[str, tuple[Scope, str | None]] = {
     "chat_mcp_server_v1": (Scope.CATALOG, None),
     "chat_skill_v1": (Scope.CATALOG, None),
     "chat_state_v1": (Scope.CATALOG, None),
-    "chat_presence_v1": (Scope.CATALOG, None),
     "chat_history_v1": (Scope.CATALOG, None),
     "chat_memory_v1": (Scope.CATALOG, None),
     "chat_memory_revision_v1": (Scope.CATALOG, None),
@@ -110,6 +110,7 @@ TABLE_SCOPES: dict[str, tuple[Scope, str | None]] = {
     "pytest_user_field": (Scope.SKIP, None),
     "sct_unprocessed_events": (Scope.SKIP, None),
     "argus_investigation_queue_v1": (Scope.SKIP, None),
+    "chat_presence_v1": (Scope.SKIP, None),
 }
 
 
@@ -146,14 +147,26 @@ class _TableCopy:
     clustering: tuple[str, ...]
     partition_and_static: frozenset[str]
 
-    def insert(self, row: dict) -> tuple[str, list[str]]:
-        """The statement and values that write ``row``: INSERT JSON, or the partition key and static
-        columns through fromJson when the row carries no clustering key."""
+    def insert(self, row: dict) -> tuple[str, list[Any]]:
+        """The statement and values that write ``row`` with its remaining TTL: INSERT JSON, or the
+        partition key and static columns through fromJson when the row carries no clustering key."""
+        row = dict(row)
+        ttl = row.pop(TTL_KEY, None)
+        using, ttl_values = (" USING TTL ?", [ttl]) if ttl else ("", [])
         if all(row.get(name) is not None for name in self.clustering):
-            return f"INSERT INTO {self.destination} JSON ? DEFAULT UNSET", [json.dumps(row)]
+            return f"INSERT INTO {self.destination} JSON ? DEFAULT UNSET{using}", [json.dumps(row), *ttl_values]
         names = [name for name in row if name in self.partition_and_static]
         return (f"INSERT INTO {self.destination} ({', '.join(protect_name(name) for name in names)}) "
-                f"VALUES ({', '.join('fromJson(?)' for _ in names)})", [json.dumps(row[name]) for name in names])
+                f"VALUES ({', '.join('fromJson(?)' for _ in names)}){using}",
+                [*(json.dumps(row[name]) for name in names), *ttl_values])
+
+
+def ttl_column(table: TableMetadata, shared: Iterable[str]) -> str | None:
+    """A regular column of a scalar type, whose TTL is the TTL the row was written with."""
+    keys = {column.name for column in [*table.partition_key, *table.clustering_key]}
+    return next((name for name in shared
+                 if name not in keys and not table.columns[name].is_static and "<" not in table.columns[name].cql_type),
+                None)
 
 
 class _Copier:
@@ -192,6 +205,8 @@ class _Copier:
             source_meta = self.keyspaces[source].tables[table]
             shared = [name for name in source_meta.columns if name in self.keyspaces[destination].tables[table].columns]
             columns = ", ".join(protect_name(name) for name in shared)
+            if ttl := ttl_column(source_meta, shared):
+                columns += f", TTL({protect_name(ttl)}) AS {TTL_KEY}"
             copy = _TableCopy(
                 select=f"SELECT JSON {columns} FROM {protect_name(source)}.{protect_name(table)}",
                 destination=f"{protect_name(destination)}.{protect_name(table)}",
@@ -226,15 +241,21 @@ class _Copier:
         select = f"{copy.select} WHERE {where}" if where else copy.select
         return [json.loads(row["[json]"]) for row in await self._execute(select, params)]
 
+    async def select(self, table: str, where: str = "", params: Sequence[Any] = ()) -> list[dict] | None:
+        """Read like ``read``; a failed read counts as a failed unit and gives None."""
+        try:
+            return await self.read(table, where, params)
+        except COPY_ERRORS as exc:
+            self._finish_unit(table, params, [exc])
+            return None
+
     async def copy(self, table: str, where: str = "", params: Sequence[Any] = ()) -> list[dict]:
         """Copy the rows of ``table`` that ``where`` selects; return them parsed."""
         copy = self._table(table)
         if copy is None:
             return []
-        try:
-            rows = await self.read(table, where, params)
-        except COPY_ERRORS as exc:
-            self._finish_unit(table, params, [exc])
+        rows = await self.select(table, where, params)
+        if rows is None:
             return []
         await self.write(table, [copy.insert(row) for row in rows], params)
         return rows
@@ -272,14 +293,17 @@ class _Selection:
 async def _resolve_releases(copier: _Copier, names: Sequence[str]) -> dict[UUID, str]:
     found: dict[UUID, str] = {}
     unknown = []
-    for name in names:
-        rows = await copier.read("argus_release_v2", "name = ?", [name])
-        if rows:
-            found[UUID(rows[0]["id"])] = name
-        else:
-            unknown.append(name)
+    try:
+        for name in names:
+            rows = await copier.read("argus_release_v2", "name = ?", [name])
+            if rows:
+                found[UUID(rows[0]["id"])] = name
+            else:
+                unknown.append(name)
+        known = [row["name"] for row in await copier.read("argus_release_v2")] if unknown else []
+    except COPY_ERRORS as exc:
+        raise SnapshotError(f"Reading the releases failed: {exc}") from exc
     if unknown:
-        known = [row["name"] for row in await copier.read("argus_release_v2")]
         lines = []
         for name in unknown:
             near = sorted(known_name for known_name in known if name.lower() in known_name.lower())
@@ -331,9 +355,9 @@ async def snapshot_releases(release_names: Sequence[str], *, source: KeyspacePai
                 group.create_task(copier.copy(table, f"{key} = ?", [release_id]))
             for table, key in scoped(Scope.RUNS):
                 run_tasks.append((table, group.create_task(copier.copy(table, f"{key} = ?", [release_id]))))
-            test_tasks.append(group.create_task(copier.read("argus_test_v2", "release_id = ?", [release_id])))
+            test_tasks.append(group.create_task(copier.select("argus_test_v2", "release_id = ?", [release_id])))
 
-    tests = [test for task in test_tasks for test in task.result()]
+    tests = [test for task in test_tasks for test in task.result() or []]
     plugin_tables = {name: plugin.model.table_name() for name, plugin in AVAILABLE_PLUGINS.items()}
     async with asyncio.TaskGroup() as group:
         for test in tests:

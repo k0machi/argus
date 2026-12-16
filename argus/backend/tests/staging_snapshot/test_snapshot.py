@@ -7,15 +7,19 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from cassandra import OperationTimedOut
 from click.testing import CliRunner
 from starlette.testclient import TestClient
 
 from argus.backend.cli import snapshot_prod_command
 from argus.backend.db import ScyllaCluster
 from argus.backend.models.keyspaces import TABLETS_KEYSPACE
+from argus.backend.models.web import User
+from argus.backend.service import staging_snapshot
 from argus.backend.service.client_service import ClientService
 from argus.backend.service.release_manager import ReleaseManagerService
 from argus.backend.service.staging_snapshot import KeyspacePair, SnapshotError, snapshot_releases
+from argus.backend.service.user import UserService
 from argus.backend.plugins.sct.service import SCTService
 from argus.backend.tests.release_summary.helpers import seed_release, submit_run
 from argus.client.generic_result import ColumnMetadata, ResultType, StaticGenericResultTable, Status
@@ -190,3 +194,52 @@ def test_the_command_exits_with_the_near_matches(staging_keyspace, monkeypatch):
 
     assert result.exit_code == 1
     assert "no-such-release-anywhere" in result.output
+
+
+def failing_reads(monkeypatch, *fragments: str) -> None:
+    execute = staging_snapshot.execute_raw
+
+    async def execute_raw(statement: str, params=None):
+        if statement.startswith("SELECT") and all(fragment in statement for fragment in fragments):
+            raise OperationTimedOut("read timed out")
+        return await execute(statement, params)
+
+    monkeypatch.setattr(staging_snapshot, "execute_raw", execute_raw)
+
+
+@pytest.mark.docker_required
+async def test_copied_rows_keep_their_remaining_ttl(staging_keyspace, release_manager_service, db_user: User):
+    seeded = await seed_release(release_manager_service, test_count=1)
+    await UserService().generate_token(db_user, "2h")
+    await UserService().generate_token(db_user, None)
+
+    report = await snapshot_releases([seeded.release.name], source=SOURCE, destination=DESTINATION, concurrency=8)
+
+    assert report.failed == []
+    session = ScyllaCluster.get().session
+    ttls = sorted((row["ttl"] or 0) for row in session.execute(
+        f"SELECT TTL(kind) AS ttl FROM {STAGING}.user_oauth_token_v2 WHERE user_id = %s", (db_user.id,)))
+    assert ttls[0] == 0
+    assert 0 < ttls[1] <= 7200
+
+
+@pytest.mark.docker_required
+async def test_a_failed_discovery_read_is_a_failed_unit(staging_keyspace, release_manager_service, client_service,
+                                                         monkeypatch):
+    seeded = await seed_release(release_manager_service, test_count=1)
+    await submit_run(client_service, seeded.tests[0], "2026.1.0")
+    failing_reads(monkeypatch, ".argus_test_v2", "WHERE release_id")
+
+    report = await snapshot_releases([seeded.release.name], source=SOURCE, destination=DESTINATION, concurrency=8)
+
+    assert [failure for failure in report.failed if failure.startswith("argus_test_v2 ")] != []
+    assert count("sct_test_run", "build_id = %s", seeded.tests[0].build_system_id) == 1
+
+
+@pytest.mark.docker_required
+async def test_a_failed_release_lookup_is_a_snapshot_error(staging_keyspace, release_manager_service, monkeypatch):
+    seeded = await seed_release(release_manager_service, test_count=1)
+    failing_reads(monkeypatch, ".argus_release_v2", "WHERE name")
+
+    with pytest.raises(SnapshotError, match="read timed out"):
+        await snapshot_releases([seeded.release.name], source=SOURCE, destination=DESTINATION, concurrency=8)

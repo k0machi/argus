@@ -71,10 +71,12 @@ every failed unit with its table and key. It exits with 1 when a unit failed.
   - GitHub and Jira issues;
   - SSH tunnel keys and the proxy tunnel config;
   - notifications, learned features, `runtime_store`;
-  - the chat tables;
+  - the chat tables, except presence;
   - the nemesis descriptions and the config parameter names.
 
   Credentials and tokens come along, so staging behaves like production.
+  Every row keeps the TTL it has left, so an SSH tunnel key or an API token
+  expires in staging when it expires in production.
   Treat the staging keyspace like the production one.
 - **The named releases**:
   - their stats snapshots, distinct versions and images, release summaries,
@@ -93,6 +95,7 @@ every failed unit with its table and key. It exits with 1 when a unit failed.
   rows in production.
 - `sct_unprocessed_events` and `argus_investigation_queue_v1`: production
   work queues, which staging would process again.
+- `chat_presence_v1`: who has a chat open, kept for 30 seconds.
 
 ## Running it again
 
