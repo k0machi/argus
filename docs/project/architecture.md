@@ -162,6 +162,20 @@ as the time it started. A read recomputes the whole release when
 plans and issue links. [`docs/release_summary.md`](../release_summary.md)
 defines the numbers.
 
+A pytest result goes to three tables. `pytest_v2` is partitioned by the test
+name and serves the run page through its `run_id` index and the reporter's
+per-test statistics. `pytest_user_field` holds the user fields of a result.
+`pytest_result_by_run_v1` in `argus_tablets` holds the result again with its
+user fields as a frozen map, partitioned by run. The pytest widget and `argus
+pytest results` (`service/views_widgets/pytest.py`) resolve a release, a view
+or a test into its generic tests, and the runs of each test that started in the
+time window from the `generic_run` partition of its build id. The counts of a
+settled run come from `pytest_run_summary_v1`, which the widget writes on its
+first read of the run. The widget reads the results partitions of the newest
+runs for its hits, and every partition only for a filter on the rows. It shows
+nothing for a run whose results predate the new table: the backfill copied 90
+days.
+
 The release and view chat (`service/chat/`, `controller/chat_api.py`, tables
 `chat_*_v1`) answers with a language model through any OpenAI-compatible chat
 completions endpoint. `llm.py` is the only module that knows the wire format;
