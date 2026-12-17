@@ -10,6 +10,10 @@ from argus.backend.tests.sct_api.test_sct_api import API_PREFIX, _submit_event, 
 from argus.common.utils import clamp_ts_to_milliseconds
 
 SEARCH_URL = f"{API_PREFIX}/events/search"
+NO_FULLTEXT_INDEX = pytest.mark.xfail(
+    reason="sync-models does not create the sct_event full-text index until production is ready for it",
+    strict=True,
+)
 
 
 def now_ts() -> float:
@@ -46,6 +50,7 @@ def test_events_live_in_the_tablets_keyspace(argus_db, api_client, fake_test):
     assert "sct_event" in {row["table_name"] for row in tables}
 
 
+@NO_FULLTEXT_INDEX
 def test_search_finds_an_event_in_every_run_grouped_by_run(api_client, fake_test):
     first_run, second_run = _submit_sct_run(api_client, fake_test), _submit_sct_run(api_client, fake_test)
     marker = f"m{uuid4().hex}"
@@ -65,6 +70,7 @@ def test_search_finds_an_event_in_every_run_grouped_by_run(api_client, fake_test
         assert event["match"] == {"words": 1, "of": 1}
 
 
+@NO_FULLTEXT_INDEX
 def test_search_tells_how_many_query_words_each_event_holds(api_client, fake_test):
     run_id = _submit_sct_run(api_client, fake_test)
     marker, absent = f"m{uuid4().hex}", f"x{uuid4().hex}"
@@ -77,6 +83,7 @@ def test_search_tells_how_many_query_words_each_event_holds(api_client, fake_tes
     assert group["events"][0]["match"] == {"words": 2, "of": 3}
 
 
+@NO_FULLTEXT_INDEX
 def test_phrase_search_matches_the_words_in_their_order(api_client, fake_test):
     run_id = _submit_sct_run(api_client, fake_test)
     first, second = f"a{uuid4().hex}", f"b{uuid4().hex}"
@@ -94,6 +101,7 @@ def test_search_rejects_a_query_without_words(api_client):
     assert body["response"]["exception"] == "DataValidationError"
 
 
+@NO_FULLTEXT_INDEX
 def test_query_syntax_in_the_text_is_searched_as_words(api_client):
     body = search(api_client, 'AND ( "unterminated key: value [x')
 
