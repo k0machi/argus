@@ -124,9 +124,9 @@ class SCTEvent(Document):
     @classmethod
     def _sync_additional_rules(cls, session: Session):
         table = f"{cls._get_keyspace()}.{cls.table_name()}"
-        session.execute(
-            f"CREATE CUSTOM INDEX IF NOT EXISTS {cls.table_name()}_message_fts_idx ON {table} (message) "
-            "USING 'fulltext_index'")
+        #session.execute(
+        #    f"CREATE CUSTOM INDEX IF NOT EXISTS {cls.table_name()}_message_fts_idx ON {table} (message) "
+        #    "USING 'fulltext_index'")
 
 
 class SCTUnprocessedEvent(Document):
