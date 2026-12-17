@@ -349,6 +349,16 @@ func collectDatasourceUIDs(v any, found map[string]bool) {
 	}
 }
 
+// PanelByID returns the panel whose id is id.
+func PanelByID(panels []Panel, id int) (Panel, error) {
+	for _, p := range panels {
+		if p.ID == id {
+			return p, nil
+		}
+	}
+	return Panel{}, fmt.Errorf("no panel has the id %d; argus grafana panels lists the ids", id)
+}
+
 // FindPanel returns the first panel whose title is title in any case, or else
 // the first whose title holds it, and every other panel that matches.
 func FindPanel(panels []Panel, title string) (Panel, []Panel, error) {

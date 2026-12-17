@@ -420,8 +420,9 @@ the expressions of its queries to the JSON output.
 title contains it, then the panel titled `--panel`, or else the first in the
 dashboard's layout whose title contains it, all in any case and panels inside
 collapsed rows and tabs included. It lists the other matching dashboards and
-panels on stderr. The time range is the run's,
-from its start to its end, unless `--from` or `--to` is given. `--var` sets a
+panels on stderr. A dashboard can repeat a title, so `--panel-id` picks the
+panel by the id `panels` lists, in place of `--panel`. The time range is the
+run's, from its start to its end, unless `--from` or `--to` is given. `--var` sets a
 dashboard variable. `graph` draws a PromQL expression as a time series. The
 PNG goes to `-o`, or to a file in the current directory named after the run,
 the panel and a hash of the request, so another range, size or variable

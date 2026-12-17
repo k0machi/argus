@@ -464,6 +464,57 @@ func TestGrafanaScreenshot_NamesTheFileAfterTheRequest(t *testing.T) {
 	assert.FileExists(t, other)
 }
 
+func TestGrafanaScreenshot_PicksThePanelByID(t *testing.T) {
+	ctx, _, _ := promCmdEnvWith(t, map[string]string{grafanaTestStack: grafanaStack(t)})
+	ctx = contextWithAPIClient(ctx, grafanaRunAPI(t))
+	g := newFakeGrafana(t)
+	t.Chdir(t.TempDir())
+
+	out, stderr, err := runGrafanaCmd(t, ctx, grafanaScreenshotCmd, addGrafanaScreenshotFlags,
+		"--run-id", promTestRunID, "--dashboard", "detailed", "--panel-id", "3")
+
+	require.NoError(t, err)
+	assert.NotContains(t, stderr, "also matches:")
+	g.mu.Lock()
+	require.Len(t, g.renders, 1)
+	assert.Equal(t, "3", g.renders[0].Get("panelId"))
+	g.mu.Unlock()
+	var img struct {
+		Path    string `json:"path"`
+		PanelID int    `json:"panel_id"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &img))
+	assert.Equal(t, 3, img.PanelID)
+	assert.Regexp(t, `^grafana-1e72eebe-panel-[0-9a-f]{6}\.png$`, filepath.Base(img.Path))
+}
+
+func TestGrafanaScreenshot_NamesAMissingPanelID(t *testing.T) {
+	ctx, _, _ := promCmdEnvWith(t, map[string]string{grafanaTestStack: grafanaStack(t)})
+	g := newFakeGrafana(t)
+
+	_, _, err := runGrafanaCmd(t, ctx, grafanaScreenshotCmd, addGrafanaScreenshotFlags,
+		"--run-id", promTestRunID, "--dashboard", "detailed", "--panel-id", "9")
+
+	require.ErrorContains(t, err, `dashboard "Detailed": no panel has the id 9`)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	assert.Empty(t, g.renders)
+}
+
+func TestGrafanaScreenshot_TakesEitherPanelOrPanelID(t *testing.T) {
+	for name, args := range map[string][]string{
+		"both":    {"--run-id", promTestRunID, "--dashboard", "d", "--panel", "load", "--panel-id", "1"},
+		"neither": {"--run-id", promTestRunID, "--dashboard", "d"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := &cobra.Command{}
+			addGrafanaScreenshotFlags(c)
+			require.NoError(t, c.ParseFlags(args))
+			assert.Error(t, c.ValidateFlagGroups())
+		})
+	}
+}
+
 func TestGrafanaImageName_ShortensALongTitle(t *testing.T) {
 	name := grafanaImageName(promTestRunID, "Requests Served per [[by]] - Coordinator, in the per server nemesis dashboard", "x")
 
