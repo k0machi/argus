@@ -126,10 +126,11 @@ var grafanaScreenshotCmd = &cobra.Command{
 	Long: `Render one panel of the run's dashboards as a PNG. The dashboard is the one
 titled --dashboard, or else the first whose title contains it, in any case.
 The panel is the one titled --panel, or else the first in the dashboard's
-layout whose title contains it, in any case. Panels inside collapsed rows and tabs count. The other
-dashboards and panels that match are listed on stderr. argus grafana panels
-lists the titles. The time range is the run's, unless --from or --to is
-given.`,
+layout whose title contains it, in any case. Panels inside collapsed rows
+and tabs count. The other dashboards and panels that match are listed on
+stderr. --panel-id picks the panel by its id instead, for a title that the
+dashboard repeats. argus grafana panels lists the titles and ids. The time
+range is the run's, unless --from or --to is given.`,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		cmd.SilenceUsage = true
 		ctx := cmd.Context()
@@ -151,6 +152,7 @@ given.`,
 
 		dashTitle, _ := cmd.Flags().GetString("dashboard")
 		panelTitle, _ := cmd.Flags().GetString("panel")
+		panelID, _ := cmd.Flags().GetInt("panel-id")
 		client := grafana.NewClient("http://localhost:" + port)
 		dash, otherDashes, err := client.FindDashboard(ctx, dashTitle)
 		if err != nil {
@@ -159,12 +161,19 @@ given.`,
 		for _, title := range otherDashes {
 			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "also matches dashboard: %s\n", title)
 		}
-		panel, others, err := grafana.FindPanel(dash.Panels, panelTitle)
-		if err != nil {
-			return fmt.Errorf("dashboard %q: %w", dash.Title, err)
-		}
-		for _, p := range others {
-			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "also matches: %d %s\n", p.ID, p.Title)
+		var panel grafana.Panel
+		if cmd.Flags().Changed("panel-id") {
+			if panel, err = grafana.PanelByID(dash.Panels, panelID); err != nil {
+				return fmt.Errorf("dashboard %q: %w", dash.Title, err)
+			}
+		} else {
+			var others []grafana.Panel
+			if panel, others, err = grafana.FindPanel(dash.Panels, panelTitle); err != nil {
+				return fmt.Errorf("dashboard %q: %w", dash.Title, err)
+			}
+			for _, p := range others {
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "also matches: %d %s\n", p.ID, p.Title)
+			}
 		}
 		return renderGrafanaPanel(cmd, client, runID, dash, panel, vars, dash.UID)
 	},
@@ -338,8 +347,9 @@ func renderGrafanaPanel(cmd *cobra.Command, client *grafana.Client, runID string
 }
 
 // grafanaImageName returns the default file name of a panel image, in the
-// current directory: the run, the start of the panel title, and a hash of
-// parts, so a different window, size or variable writes a different file.
+// current directory: the run, the start of the panel title or "panel" for an
+// untitled one, and a hash of parts, so a different window, size or variable
+// writes a different file.
 func grafanaImageName(runID, title string, parts ...string) string {
 	h := sha256.New()
 	for _, p := range parts {
@@ -349,6 +359,9 @@ func grafanaImageName(runID, title string, parts ...string) string {
 	name := slug.Make(title)
 	if len(name) > 40 {
 		name = strings.TrimRight(name[:40], "-")
+	}
+	if name == "" {
+		name = "panel"
 	}
 	return fmt.Sprintf("grafana-%s-%s-%x.png", promShort(runID), name, h.Sum(nil)[:3])
 }
@@ -752,10 +765,12 @@ func addGrafanaImageFlags(c *cobra.Command) {
 func addGrafanaScreenshotFlags(c *cobra.Command) {
 	addGrafanaImageFlags(c)
 	c.Flags().String("dashboard", "", "Text in the dashboard title, any case (required)")
-	c.Flags().String("panel", "", "Text in the panel title, any case (required)")
+	c.Flags().String("panel", "", "Text in the panel title, any case")
+	c.Flags().Int("panel-id", 0, "Id of the panel in the dashboard, as argus grafana panels lists it, in place of --panel")
 	c.Flags().StringArray("var", nil, "Dashboard variable as name=value, repeatable, e.g. --var cluster=my-cluster")
 	_ = c.MarkFlagRequired("dashboard")
-	_ = c.MarkFlagRequired("panel")
+	c.MarkFlagsOneRequired("panel", "panel-id")
+	c.MarkFlagsMutuallyExclusive("panel", "panel-id")
 }
 
 func addGrafanaPanelsFlags(c *cobra.Command) {

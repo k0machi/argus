@@ -267,6 +267,24 @@ func TestFindPanel_PrefersTheExactTitle(t *testing.T) {
 	assert.Equal(t, []int{13, 15, 16}, ids)
 }
 
+func TestPanelByID_PicksARepeatedTitle(t *testing.T) {
+	panels := []Panel{
+		{ID: 38, Title: "95th percentile write latency by [[by]]"},
+		{ID: 161, Title: "95th percentile write latency by [[by]]"},
+	}
+
+	p, err := PanelByID(panels, 161)
+
+	require.NoError(t, err)
+	assert.Equal(t, 161, p.ID)
+}
+
+func TestPanelByID_NamesTheMissingID(t *testing.T) {
+	_, err := PanelByID([]Panel{{ID: 1, Title: "Load"}}, 7)
+
+	require.EqualError(t, err, "no panel has the id 7; argus grafana panels lists the ids")
+}
+
 func TestFindPanel_ListsTheTitlesOnAMiss(t *testing.T) {
 	panels := []Panel{
 		{ID: 1, Title: "", Type: "text"},

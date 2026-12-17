@@ -97,7 +97,8 @@ scylla-monitoring for Grafana 13, in the v2 shape: the CLI walks its layout
 (rows, tabs, grids) for the placed panels in display order, collapsed rows
 and tabs included. A panel whose title equals `--panel` in any case wins,
 else the first match in layout order. Every other matching dashboard
-and panel goes to stderr. Panel ids come from that v2 answer, where Grafana
+and panel goes to stderr. `--panel-id` takes the placed panel with that id
+instead, because a dashboard can repeat a title. Panel ids come from that v2 answer, where Grafana
 gives a panel without an id the one it renders it under.
 
 | Condition | Behavior |
@@ -108,6 +109,7 @@ gives a panel without an id the one it renders it under.
 | A panel id is 0 or below | `Render` refuses it: Grafana answers an unknown id with a 200 "Panel not found" image |
 | Another start of the run holds the lock | Wait, saying so on stderr, then reuse what it started |
 | No dashboard or panel matches | Fail, naming the title that missed; for a panel, list the dashboard's panel titles |
+| No placed panel has the `--panel-id` | Fail, naming the dashboard and the id, before any render |
 | The renderer answers 5xx while it starts | Retry for up to 60 s, then fail with Grafana's body |
 | Grafana's `/api/health` is not 200 within 2 min | Fail with the tail of the Grafana container log, and remove the Grafana containers |
 | The run's Prometheus runs but its data dir has no dashboards (started by an older CLI, so not on the run network) | Every `grafana` command fails: stop and start Prometheus again |
@@ -146,7 +148,7 @@ argus grafana start      <run>                       # prints: Grafana running a
 argus grafana stop       <run> | --all               # removes Grafana, renderer, network; Prometheus stays
 argus grafana panels     <run> [--dashboard <title>] [--panel <text>] [--queries]
                                                      # the dashboards, or the panels screenshot can name
-argus grafana screenshot <run> --dashboard <title> --panel <title>
+argus grafana screenshot <run> --dashboard <title> (--panel <title> | --panel-id <id>)
                          [--from <t>] [--to <t>] [--width 1600] [--height 600]
                          [--var <name>=<value>]... [-o <file.png>]
 argus grafana graph      <run> --query <PromQL> [--title <t>] [--unit <grafana unit>] [--legend <fmt>]
@@ -244,6 +246,7 @@ func StackVersion(archiveName string) (string, error)
 func ExtractDashboards(r io.Reader, version, dest string) (Extracted, error)
 func DashboardDatasourceUIDs(dir string) ([]string, error)
 func FindPanel(panels []Panel, title string) (match Panel, others []Panel, err error)
+func PanelByID(panels []Panel, id int) (Panel, error)
 
 type Client struct{ /* base URL, http.Client */ }
 
@@ -296,6 +299,7 @@ type RenderRequest struct {
 - The CLI reads dashboards through Grafana's v2 API, not `/api/dashboards/uid`, because scylla-monitoring ships v2 dashboards with tabs that the v1 view cannot hold, and because Grafana there gives a panel without an id the one it renders it under. (review)
 - A per-run `flock` serializes the starts of one run, instead of failing on the existing run directory, so parallel `graph` and `screenshot` calls on a cold run all succeed and a dead start's leftovers clear themselves. (review)
 - An exact dashboard or panel title beats a substring match, so a short title such as `spresso` or `Write Latencies` stays reachable when longer titles contain it. (review)
+- `screenshot --panel-id` picks a panel by the id `panels` lists, because Detailed repeats titles (ids 38 and 161 share one), and a title alone reaches only the first. (review)
 - `grafana panels` lists the panels with their ids, units and queries, so an agent picks `--panel` from the list instead of learning titles from errors. (review)
 - `grafana panels` narrows before it lists: alone it lists only the dashboards, `--panel` filters by title, and the queries come only with `--queries`, because every panel of a run with its queries is about 490 KB, too much for an agent's context. (review)
 - The default file name hashes the request, so screenshots of one panel over different ranges or variables never overwrite each other. (review)
